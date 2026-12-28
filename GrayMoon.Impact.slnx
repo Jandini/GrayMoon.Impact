@@ -1,5 +1,7 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/GrayMoon.Impact.Cli/GrayMoon.Impact.Cli.csproj" />
+    <Project Path="src/GrayMoon.Impact.Cli.Tests/GrayMoon.Impact.Cli.Tests.csproj" />
     <Project Path="src/GrayMoon.Impact.Core/GrayMoon.Impact.Core.csproj" />
     <Project Path="src/GrayMoon.Impact.Core.Tests/GrayMoon.Impact.Core.Tests.csproj" />
   </Folder>

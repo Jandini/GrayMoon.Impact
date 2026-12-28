@@ -79,5 +79,12 @@ public sealed class ImpactPipeline(IProcessGate gate, IProgressObserver? observe
             };
             return Report(outcome, ex.ExitCode, ex.Message);
         }
+        catch (Exception ex) when (ex is not ImpactException)
+        {
+            // An error in the tool itself must not look like a result. The complete text is necessary to correct it.
+            return runs is null
+                ? Report(ImpactOutcome.AnalysisFailed, ImpactExitCode.Analysis, $"Unexpected error: {ex}")
+                : Report(ImpactOutcome.BuildOrRunnerFailed, ImpactExitCode.BuildOrRunner, $"Unexpected error: {ex}");
+        }
     }
 }

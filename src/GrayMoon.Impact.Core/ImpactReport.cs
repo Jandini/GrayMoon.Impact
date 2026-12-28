@@ -39,6 +39,9 @@ public enum ImpactOutcome
     PrerequisiteMissing,
     AnalysisFailed,
     Cancelled,
+
+    /// <summary>"doctor" found each prerequisite.</summary>
+    Ready,
 }
 
 /// <param name="Analysis">Null when the analysis did not end.</param>
