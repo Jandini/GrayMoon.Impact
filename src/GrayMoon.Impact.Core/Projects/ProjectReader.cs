@@ -107,14 +107,31 @@ public sealed class ProjectReader(IProcessGate gate)
         if (!request.AllowRestore || projects.All(project => project.IsRestored))
             return projects;
 
+        var ready = projects.Where(project => project.IsRestored).ToList();
         var missing = projects.Where(project => !project.IsRestored).ToList();
-        foreach (var project in missing)
-            await RestoreAsync(request, project, cancellationToken).ConfigureAwait(false);
+        var next = WithoutReferences(missing);
+        while (missing.Count > 0)
+        {
+            foreach (var project in next)
+                await RestoreAsync(request, project, cancellationToken).ConfigureAwait(false);
 
-        var again = await ReadManyAsync(request, [.. missing.Select(project => project.Path)], warnings, cancellationToken).ConfigureAwait(false);
+            var again = await ReadManyAsync(request, [.. missing.Select(project => project.Path)], warnings, cancellationToken).ConfigureAwait(false);
 
-        // After its own restore the tool asks no more: what a package does not activate then is the choice of the project.
-        return [.. projects.Where(project => project.IsRestored), .. again.Select(project => project with { IsRestored = true })];
+            // After its own restore the tool asks no more: what a package does not activate then is the choice of the project.
+            var ended = again.Where(project => project.IsRestored || next.Any(own => RepoPath.Comparer.Equals(own.Path, project.Path))).ToList();
+            ready.AddRange(ended.Select(project => project with { IsRestored = true }));
+            missing = [.. again.Except(ended)];
+            next = missing;
+        }
+
+        return ready;
+    }
+
+    /// <summary>The restore of a project also restores the projects it refers to, so these need no restore of their own.</summary>
+    private static List<ReadProject> WithoutReferences(List<ReadProject> projects)
+    {
+        var references = projects.SelectMany(project => project.References).ToHashSet(RepoPath.Comparer);
+        return [.. projects.Where(project => !references.Contains(project.Path))];
     }
 
     private async Task RestoreAsync(ProjectReadRequest request, ReadProject project, CancellationToken cancellationToken)

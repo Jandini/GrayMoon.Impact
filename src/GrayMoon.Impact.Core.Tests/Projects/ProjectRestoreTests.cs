@@ -74,4 +74,43 @@ public sealed class ProjectRestoreTests : IDisposable
         Assert.Equal(ImpactExitCode.BuildOrRunner, error.ExitCode);
         Assert.Contains("t/T.csproj", error.Message);
     }
+
+    [Fact]
+    public async Task Restores_a_referenced_project_only_when_the_restore_of_its_dependent_did_not()
+    {
+        _folder.Write("lib/Lib.csproj", Library());
+        _folder.Write("mid/Mid.csproj", Library(Reference("../lib/Lib.csproj")));
+        _folder.Write("odd/Odd.csproj", Library());
+        _folder.Write("t/T.csproj", $"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+              <ItemGroup>{XunitOnVsTest}{Reference("../mid/Mid.csproj")}</ItemGroup>
+              <ItemGroup Condition="'$(Configuration)' == 'Odd'">{Reference("../odd/Odd.csproj")}</ItemGroup>
+            </Project>
+            """);
+        var gate = new RestoreGate();
+        var request = new ProjectReadRequest(_folder.Path, ["lib/Lib.csproj", "mid/Mid.csproj", "odd/Odd.csproj", "t/T.csproj"]) { AllowRestore = true, Configuration = "Odd" };
+
+        var graph = await new ProjectReader(gate).ReadAsync(request, default);
+
+        // "dotnet restore" gets no configuration, so it does not see the reference of the configuration "Odd".
+        Assert.Equal(["T.csproj", "Odd.csproj"], gate.Restored);
+        Assert.Empty(graph.Warnings);
+        Assert.Equal(["mid/Mid.csproj", "odd/Odd.csproj"], graph.Projects.Single(project => project.IsTestProject).References);
+        Assert.True(File.Exists(Path.Combine(_folder.Path, "lib/obj/project.assets.json")));
+    }
+
+    private sealed class RestoreGate : IProcessGate
+    {
+        private readonly ProcessGate _gate = new();
+
+        public List<string> Restored { get; } = [];
+
+        public Task<ProcessResult> RunAsync(ProcessRequest request, CancellationToken cancellationToken)
+        {
+            if (request.Arguments[0] == "restore")
+                Restored.Add(Path.GetFileName(request.Arguments[1]));
+            return _gate.RunAsync(request, cancellationToken);
+        }
+    }
 }
