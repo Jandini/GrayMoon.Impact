@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GrayMoon.Impact.Core/GrayMoon.Impact.Core.csproj" />
+    <Project Path="src/GrayMoon.Impact.Core.Tests/GrayMoon.Impact.Core.Tests.csproj" />
+  </Folder>
+</Solution>
