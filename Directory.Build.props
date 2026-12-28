@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- The release version comes from GitVersion: dev/Pack.ps1 gives it with -p:Version. -->
+    <Version>0.0.0-local</Version>
   </PropertyGroup>
 
 </Project>

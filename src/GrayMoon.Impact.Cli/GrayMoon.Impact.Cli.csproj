@@ -6,6 +6,23 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
+  <PropertyGroup>
+    <PackAsTool>true</PackAsTool>
+    <PackageId>GrayMoon.Impact</PackageId>
+    <ToolCommandName>gm-impact</ToolCommandName>
+    <Authors>GrayMoon</Authors>
+    <Description>Selects and runs the .NET test projects that a change can affect. Needs Git and a .NET SDK, and starts the tests with "dotnet test".</Description>
+    <PackageTags>dotnet test impact affected selection ci git</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryType>git</RepositoryType>
+    <RepositoryUrl>https://github.com/Jandini/GrayMoon.Impact</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/Jandini/GrayMoon.Impact</PackageProjectUrl>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="GrayMoon.Impact.Cli.Tests" />
   </ItemGroup>
