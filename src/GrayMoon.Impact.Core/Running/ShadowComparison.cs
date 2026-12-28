@@ -21,6 +21,6 @@ public static class ShadowComparison
 
     public static ShadowVerdict Compare(TestPlan plan, ProjectRun run, TestResult failedTest) =>
         failedTest.ClassName is null ? ShadowVerdict.Unknown
-        : Contains(plan, run) ? ShadowVerdict.Included
+        : Contains(plan, run) && (plan.ClassesOf(run.Path) is not { } classes || classes.Contains(failedTest.ClassName)) ? ShadowVerdict.Included
         : ShadowVerdict.Missed;
 }

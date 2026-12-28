@@ -41,8 +41,8 @@ internal static class ReportText
         {
             yield return new("");
             yield return new($"Plan: {report.Projects.Count} of {report.ProjectScope!.TestProjects} test projects", LineStyle.Heading);
-            foreach (var project in report.Projects)
-                yield return new($"  {project}");
+            foreach (var line in report.ClassLevel is { } level ? Classes(level, verbose) : report.Projects.Select(project => new ReportLine($"  {project}")))
+                yield return line;
         }
 
         foreach (var line in Execution(report, quiet, verbose).Concat(Shadow(report)).Concat(Diagnostics(report)))
@@ -75,11 +75,33 @@ internal static class ReportText
             yield return new("Target: working tree");
         }
 
-        yield return new($"Level:  {report.Level}");
+        yield return new($"Level:  {report.Level}{(report.ClassLevel is null ? "" : " (experimental)")}");
+        if (report.ClassLevel is { } level)
+        {
+            yield return new("        This level can miss an affected test without a sign. Run the full suite before a merge.", LineStyle.Warning);
+            if (report.Provider is not null)
+                yield return new($"Index:  {report.Provider}{(level.IndexUpdated ? ". The command updated the provider index" : "")}");
+            if (level.Message is not null)
+                yield return new($"        No class selection: {level.Message}", LineStyle.Warning);
+        }
+
         if (report.ProjectScope is { } scope)
         {
             var solution = scope.Solution is null ? "" : $" of {scope.Solution}, and {scope.OtherProjects} other projects that are not in it";
             yield return new($"Scope:  {scope.Projects} projects with {scope.TestProjects} test projects{solution}");
+        }
+    }
+
+    private static IEnumerable<ReportLine> Classes(ClassLevelDocument level, bool verbose)
+    {
+        foreach (var project in level.Projects)
+        {
+            var reason = project.Reason is null ? "" : $" ({project.Reason}{(project.ReasonPath is null ? "" : $": {project.ReasonPath}")})";
+            yield return new($"  {project.Project}: {(project.Classes is null ? $"whole project{reason}" : $"{project.Classes.Count} classes")}");
+            if (!verbose)
+                continue;
+            foreach (var name in project.Classes ?? [])
+                yield return new($"    {name}", LineStyle.Dim);
         }
     }
 

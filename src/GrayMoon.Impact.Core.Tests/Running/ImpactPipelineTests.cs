@@ -20,7 +20,7 @@ public abstract class ImpactPipelineTests : IDisposable
             new ImpactRequest(mode, new AnalysisRequest(Fixture.Git.Root)
             {
                 All = all,
-                AllowRestore = mode != ImpactMode.Analyze,
+                AllowChanges = mode != ImpactMode.Analyze,
                 Comparison = new ComparisonRequest(from),
                 Solution = solution is null ? null : Path.Combine(Fixture.Git.Root, solution),
             })

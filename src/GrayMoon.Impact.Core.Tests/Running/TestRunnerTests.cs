@@ -15,11 +15,11 @@ public abstract class TestRunnerTests : IDisposable
 
     public void Dispose() => _folder.Dispose();
 
-    private protected Task<ProjectRun> RunAsync(string members, TimeSpan? timeout = null, int frameworks = 1, string? configuration = null, IProcessGate? gate = null)
+    private protected Task<ProjectRun> RunAsync(string members, TimeSpan? timeout = null, int frameworks = 1, string? configuration = null, IProcessGate? gate = null, string[]? classes = null)
     {
         _folder.Write("t/T.cs", $"using System; using System.Threading; using Xunit; namespace N; public class T {{ {members} }}");
         var project = new Project("t/T.csproj", new HashSet<string>(), [], IsTestProject: true, UsesMtp: false) { TestFrameworkCount = frameworks };
-        return new TestRunner(gate ?? new ProcessGate()).RunAsync(_folder.Path, project, configuration, timeout, default);
+        return new TestRunner(gate ?? new ProcessGate()).RunAsync(_folder.Path, project, classes, configuration, timeout, default);
     }
 }
 
@@ -42,6 +42,32 @@ public sealed class TestRunnerResultTests : TestRunnerTests
         Assert.Equal(new TestCounts(3, 1, 1, 1), failed.Counts);
         Assert.Equal(new TestResult("N.T.F", "N.T", TestResultStatus.Failed, "why"), failed.Tests[0]);
         Assert.Equal(ProjectRunStatus.Passed, skipped.Status);
+    }
+}
+
+public sealed class TestRunnerClassTests : TestRunnerTests
+{
+    // The members end the class T, so that the file has more classes.
+    private const string ThreeClasses = "[Fact] public void P() { } } public class TLonger { [Fact] public void F() => Assert.Fail(); } public abstract class Base { [Fact] public void Shared() { } } public class Derived : Base {";
+
+    [Fact]
+    public async Task A_filter_starts_only_the_planned_classes()
+    {
+        var run = await RunAsync(ThreeClasses, classes: ["N.T", "N.Derived"]);
+
+        Assert.Equal(ProjectRunStatus.Passed, run.Status);
+        Assert.Equal(["N.Derived", "N.T"], run.Tests.Select(test => test.ClassName).Order());
+    }
+
+    [Fact]
+    public async Task A_planned_class_without_a_result_is_a_failed_runner()
+    {
+        var one = await RunAsync(ThreeClasses, classes: ["N.T", "N.Base"]);
+        var all = await RunAsync(ThreeClasses, classes: ["N.Base"]);
+
+        Assert.Equal(ProjectRunStatus.RunnerFailed, one.Status);
+        Assert.Contains("N.Base", one.Message);
+        Assert.Equal((ProjectRunStatus.RunnerFailed, 0), (all.Status, all.ExitCode));
     }
 }
 

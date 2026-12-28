@@ -36,8 +36,11 @@ internal sealed record ReportDocument
     /// <summary>The test projects of the plan.</summary>
     public IReadOnlyList<string> Projects { get; init; } = [];
 
-    /// <summary>The project level uses no provider.</summary>
+    /// <summary>The provider with its version, for example "codegraph 1.6.7", or null when the tool did not use it.</summary>
     public string? Provider { get; init; }
+
+    /// <summary>Null at the project level.</summary>
+    public ClassLevelDocument? ClassLevel { get; init; }
 
     public ExecutionDocument? Execution { get; init; }
 
@@ -63,6 +66,16 @@ internal sealed record ScopeDocument(string? Solution, int Projects, int TestPro
 /// <param name="Effect">"tests", "noTests", "inert" or "fullSuite".</param>
 internal sealed record ChangedFileDocument(
     string Path, string Change, string Effect, string? Reason, IReadOnlyList<string> Owners, IReadOnlyList<string> TestProjects);
+
+/// <param name="IndexUpdated">The command changed the provider index of the repository.</param>
+/// <param name="Message">Why the provider gave no answer, or null.</param>
+/// <param name="Projects">One entry for each project of the plan.</param>
+internal sealed record ClassLevelDocument(bool Experimental, bool IndexUpdated, string? Message, IReadOnlyList<ProjectClassesDocument> Projects);
+
+/// <param name="Classes">The classes of the plan, or null for the whole project.</param>
+/// <param name="Reason">Why the plan has the whole project, or null.</param>
+/// <param name="ReasonPath">The file that is the reason, or null.</param>
+internal sealed record ProjectClassesDocument(string Project, IReadOnlyList<string>? Classes, string? Reason, string? ReasonPath);
 
 internal sealed record ReasonDocument(string Code, string? Path);
 

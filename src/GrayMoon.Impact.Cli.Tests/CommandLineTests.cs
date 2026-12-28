@@ -26,7 +26,8 @@ public sealed class CommandLineTests : IDisposable
     [InlineData("analyze -q -v")]
     [InlineData("analyze --all")]
     [InlineData("analyze --dry-run")]
-    [InlineData("run --level class")]
+    [InlineData("run --level method")]
+    [InlineData("run --all --level class")]
     [InlineData("run --format xml")]
     [InlineData("run --timeout 5")]
     [InlineData("run --timeout 0s")]
@@ -109,7 +110,9 @@ public sealed class CommandLineTests : IDisposable
         var cli = new CliFixture(_git.Root) { Gate = new ClosedGate() };
 
         Assert.Equal((0, CliApplication.Version + Environment.NewLine, ""), await cli.RunAsync(["--version"]));
-        Assert.Contains("--timeout", (await cli.RunAsync(["run", "--help"])).Out);
+        var help = (await cli.RunAsync(["run", "--help"])).Out;
+        Assert.Contains("--timeout", help);
+        Assert.Contains("EXPERIMENTAL", help);
     }
 
     private sealed class ClosedGate : IProcessGate

@@ -90,7 +90,9 @@ internal sealed class CliApplication(CliEnvironment environment)
                 All = result.GetValue(_options.All),
                 Solution = result.GetValue(_options.Solution) is { } solution ? FullPath(solution) : null,
                 Configuration = result.GetValue(_options.Configuration),
-                AllowRestore = mode != ImpactMode.Analyze,
+                AllowChanges = mode != ImpactMode.Analyze,
+                ClassLevel = result.GetValue(_options.Level) == CliOptions.ClassLevel,
+                SearchPath = environment.GetVariable("PATH"),
             })
         {
             Timeout = result.GetValue(_options.Timeout),

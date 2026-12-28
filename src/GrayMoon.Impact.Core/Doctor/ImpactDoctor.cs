@@ -93,10 +93,10 @@ public sealed class ImpactDoctor(IProcessGate gate, string? searchPath)
 
         var result = await gate.RunAsync(command.Create(folder, CommandLimit, "--version"), cancellationToken).ConfigureAwait(false);
         var text = result.Output.Trim();
-        if (!result.Succeeded || !Version.TryParse(text, out var version))
+        if (!result.Succeeded || !Version.TryParse(text, out _))
             _checks.Add(new("provider", DoctorStatus.Note, $"CodeGraph does not give its version. {Unused}"));
-        else if (version < ProviderCommand.FirstVersion)
-            _checks.Add(new("provider", DoctorStatus.Note, $"CodeGraph {text} is older than {ProviderCommand.FirstVersion}, the first version that the tool supports. {Unused}"));
+        else if (text != ProviderCommand.SupportedVersion)
+            _checks.Add(new("provider", DoctorStatus.Note, $"CodeGraph {text} is not the version that '--level class' supports, which is {ProviderCommand.SupportedVersion}. {Unused}"));
         else
             Ok("provider", $"CodeGraph {text}");
     }

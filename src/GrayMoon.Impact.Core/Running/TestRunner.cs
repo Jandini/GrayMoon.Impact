@@ -11,7 +11,8 @@ public sealed partial class TestRunner(IProcessGate gate)
 {
     private const int MaxMessageLines = 10;
 
-    public async Task<ProjectRun> RunAsync(string root, Project project, string? configuration, TimeSpan? timeout, CancellationToken cancellationToken)
+    /// <param name="classes">The classes to start, or null for the whole project.</param>
+    public async Task<ProjectRun> RunAsync(string root, Project project, IReadOnlyList<string>? classes, string? configuration, TimeSpan? timeout, CancellationToken cancellationToken)
     {
         var clock = Stopwatch.StartNew();
         var results = Directory.CreateTempSubdirectory("gm-impact-");
@@ -24,9 +25,11 @@ public sealed partial class TestRunner(IProcessGate gate)
             ];
             if (configuration is not null)
                 arguments.AddRange(["--configuration", configuration]);
+            if (classes is not null)
+                arguments.AddRange(["--filter", ClassFilter.Create(classes)]);
 
             var result = await gate.RunAsync(DotnetCommand.Create(root, timeout, arguments), cancellationToken).ConfigureAwait(false);
-            return Evaluate(project, result, results.FullName, timeout, clock.Elapsed);
+            return Evaluate(project, classes ?? [], result, results.FullName, timeout, clock.Elapsed);
         }
         finally
         {
@@ -34,7 +37,7 @@ public sealed partial class TestRunner(IProcessGate gate)
         }
     }
 
-    private static ProjectRun Evaluate(Project project, ProcessResult result, string folder, TimeSpan? timeout, TimeSpan duration)
+    private static ProjectRun Evaluate(Project project, IReadOnlyList<string> classes, ProcessResult result, string folder, TimeSpan? timeout, TimeSpan duration)
     {
         var output = result.Output + result.Error;
         var tests = new List<TestResult>();
@@ -48,6 +51,7 @@ public sealed partial class TestRunner(IProcessGate gate)
                 tests.AddRange(file.Tests);
                 message ??= file.RunnerErrors.Count > 0 ? FirstLines(file.RunnerErrors[0])
                     : file.Tests.Count == 0 ? "A result file contains no test."
+                    : classes.Except(file.Tests.Select(test => test.ClassName)).FirstOrDefault() is { } missing ? $"A result file contains no test of the planned class {missing}."
                     : null;
             }
             catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException)

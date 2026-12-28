@@ -10,8 +10,8 @@ internal sealed record ProviderCommand(string Program, IReadOnlyList<string> Fir
     private const string Name = "codegraph";
     private const string NpmScript = "node_modules/@colbymchenry/codegraph/npm-shim.js";
 
-    /// <summary>The first version whose answers the evidence covers.</summary>
-    public static readonly Version FirstVersion = new(1, 6, 7);
+    /// <summary>The one version whose answers the tests of this tool cover.</summary>
+    public const string SupportedVersion = "1.6.7";
 
     public static ProviderCommand? Find(string? searchPath)
     {
