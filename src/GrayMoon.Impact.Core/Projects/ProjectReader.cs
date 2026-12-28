@@ -76,7 +76,10 @@ public sealed class ProjectReader(IProcessGate gate)
         if (!project.IsRestored)
             warnings.Add(new(WarningCodes.ProjectNotRestored, project.Path, "The project has no current restore, so the plan can be incomplete."));
 
-        return new Project(project.Path, project.Items, project.References, isTest, usesMtp);
+        return new Project(project.Path, project.Items, project.References, isTest, usesMtp)
+        {
+            TestFrameworkCount = Math.Max(1, evaluations.Count(evaluation => evaluation.IsTestProject)),
+        };
     }
 
     private async Task<IReadOnlyList<string>> ReadSolutionAsync(ProjectReadRequest request, ConcurrentBag<ImpactWarning> warnings, CancellationToken cancellationToken)
@@ -87,7 +90,7 @@ public sealed class ProjectReader(IProcessGate gate)
 
         var result = await gate.RunAsync(DotnetCommand.Create(request.Root, ReadLimit, "sln", solution, "list"), cancellationToken).ConfigureAwait(false);
         if (!result.Succeeded)
-            throw new ImpactException(ImpactExitCode.Analysis, $"The solution file '{solution}' cannot be read. {DotnetCommand.LastLines(result)}");
+            throw await FailAsync(request, ImpactExitCode.Analysis, $"The solution file '{solution}' cannot be read. {DotnetCommand.LastLines(result)}", cancellationToken).ConfigureAwait(false);
 
         // The command translates its title lines. Only a project file has one of the extensions.
         var folder = Path.GetDirectoryName(solution)!;
@@ -171,7 +174,7 @@ public sealed class ProjectReader(IProcessGate gate)
         if (result.TimedOut)
             throw new ImpactException(ImpactExitCode.Analysis, $"The read of the project '{path}' reached the time limit of {ReadLimit.TotalSeconds:0} s.");
         if (!result.Succeeded)
-            throw new ImpactException(ImpactExitCode.Analysis, $"The project '{path}' cannot be read. {DotnetCommand.LastLines(result)}");
+            throw await FailAsync(request, ImpactExitCode.Analysis, $"The project '{path}' cannot be read. {DotnetCommand.LastLines(result)}", cancellationToken).ConfigureAwait(false);
 
         try
         {
@@ -181,6 +184,15 @@ public sealed class ProjectReader(IProcessGate gate)
         {
             throw new ImpactException(ImpactExitCode.Analysis, $"MSBuild gave no usable answer for the project '{path}'. {DotnetCommand.LastLines(result)}", ex);
         }
+    }
+
+    /// <summary>Without a usable SDK each command fails. The missing SDK is then the message, not the project.</summary>
+    private async Task<ImpactException> FailAsync(ProjectReadRequest request, ImpactExitCode exitCode, string message, CancellationToken cancellationToken)
+    {
+        var sdk = await gate.RunAsync(DotnetCommand.Create(request.Root, ReadLimit, "--version"), cancellationToken).ConfigureAwait(false);
+        return sdk.Succeeded
+            ? new ImpactException(exitCode, message)
+            : new ImpactException(ImpactExitCode.Prerequisite, $"The repository has no usable .NET SDK. {DotnetCommand.LastLines(sdk)}");
     }
 
     private static List<string> ToRepository(string root, IEnumerable<string> projects, string owner, ConcurrentBag<ImpactWarning> warnings)

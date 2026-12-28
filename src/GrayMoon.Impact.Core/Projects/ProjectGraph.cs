@@ -12,6 +12,9 @@ public sealed record Project(
     bool UsesMtp)
 {
     public string Folder => RepoPath.FolderOf(Path);
+
+    /// <summary>The number of target frameworks that VSTest starts tests for. Each one gives a result file.</summary>
+    public int TestFrameworkCount { get; init; } = 1;
 }
 
 /// <param name="Projects">The projects of the project scope, in ordinal order of their paths.</param>

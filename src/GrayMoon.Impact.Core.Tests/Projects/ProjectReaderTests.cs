@@ -105,6 +105,18 @@ public sealed class ProjectReaderTests : IDisposable
     }
 
     [Fact]
+    public async Task A_missing_sdk_is_a_missing_prerequisite()
+    {
+        _folder.Write("a/A.csproj", Library());
+        _folder.Write("global.json", """{ "sdk": { "version": "99.0.100" } }""");
+
+        var error = await Assert.ThrowsAsync<ImpactException>(() => ReadAsync(projects: "a/A.csproj"));
+
+        Assert.Equal(ImpactExitCode.Prerequisite, error.ExitCode);
+        Assert.Contains("99.0.100", error.Message);
+    }
+
+    [Fact]
     public async Task Warns_about_references_it_cannot_follow()
     {
         using var other = new TempFolder();
