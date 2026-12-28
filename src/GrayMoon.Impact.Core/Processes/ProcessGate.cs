@@ -28,7 +28,7 @@ public sealed class ProcessGate : IProcessGate
     {
     }
 
-    /// <param name="started">For tests: runs directly after a program started, as a delay of a busy computer does.</param>
+    /// <param name="started">For tests: runs directly after a program started, where a busy computer can cause a delay.</param>
     internal ProcessGate(int maxOutput, Action? started = null)
     {
         _maxOutput = maxOutput;
@@ -148,7 +148,9 @@ public sealed class ProcessGate : IProcessGate
         public BoundedReader(StreamReader reader, int limit)
         {
             _limit = limit;
-            Completion = Task.Run(() => ReadAsync(reader));
+            // A read of a pipe blocks its thread until the program writes. On threads of the pool, some programs at the
+            // same time would keep the time limits and the cancellation waiting for a free thread.
+            Completion = Task.Factory.StartNew(() => Read(reader), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
 
         public Task Completion { get; }
@@ -171,7 +173,7 @@ public sealed class ProcessGate : IProcessGate
             }
         }
 
-        private async Task ReadAsync(StreamReader reader)
+        private void Read(StreamReader reader)
         {
             var buffer = new char[16 * 1024];
             while (true)
@@ -179,7 +181,7 @@ public sealed class ProcessGate : IProcessGate
                 int count;
                 try
                 {
-                    count = await reader.ReadAsync(buffer).ConfigureAwait(false);
+                    count = reader.Read(buffer);
                 }
                 catch (Exception ex) when (ex is ObjectDisposedException or IOException or OperationCanceledException)
                 {
