@@ -11,7 +11,7 @@ public sealed class ProviderFactAttribute : FactAttribute
 {
     private static readonly string? Configured = Environment.GetEnvironmentVariable("GM_IMPACT_PROVIDER_PATH");
 
-    private static readonly bool IsRequired = Configured is not null || Environment.GetEnvironmentVariable("CI") is not null;
+    private static readonly bool IsRequired = Configured is not null || Environment.GetEnvironmentVariable("CI") is { Length: > 0 };
 
     private static readonly Lazy<bool> IsInstalled = new(() =>
     {

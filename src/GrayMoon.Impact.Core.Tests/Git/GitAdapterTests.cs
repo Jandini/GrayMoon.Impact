@@ -132,6 +132,9 @@ public sealed class GitAdapterTests : IDisposable
         _git.Write("tool.sh", "true\n");
         var from = _git.Commit();
         _git.Git("update-index", "--chmod=+x", "tool.sh");
+        // Windows has no file mode on disk. On Linux and macOS the working tree must have the new mode too.
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(Path.Combine(_git.Root, "tool.sh"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         _git.Git("commit", "-q", "-m", "mode");
 
         Assert.Equal(["M tool.sh"], Show(await _git.ChangesAsync(from, null)));
