@@ -22,21 +22,27 @@ public sealed class ProcessGate : IProcessGate
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly int _maxOutput;
+    private readonly Action? _started;
 
     public ProcessGate() : this(MaxOutputCharacters)
     {
     }
 
-    internal ProcessGate(int maxOutput) => _maxOutput = maxOutput;
+    /// <param name="started">For tests: runs directly after a program started, as a delay of a busy computer does.</param>
+    internal ProcessGate(int maxOutput, Action? started = null)
+    {
+        _maxOutput = maxOutput;
+        _started = started;
+    }
 
     public async Task<ProcessResult> RunAsync(ProcessRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         using var process = Start(request);
-        using var tree = new ProcessTree(process);
-        var output = new BoundedReader(process.StandardOutput, _maxOutput);
-        var error = new BoundedReader(process.StandardError, MaxErrorCharacters);
+        _started?.Invoke();
+        var output = new BoundedReader(process.Output, _maxOutput);
+        var error = new BoundedReader(process.Error, MaxErrorCharacters);
         var input = WriteInputAsync(process, request.StandardInput);
 
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -50,7 +56,7 @@ public sealed class ProcessGate : IProcessGate
         }
         catch (OperationCanceledException)
         {
-            await StopAsync(process, tree).ConfigureAwait(false);
+            await StopAsync(process).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             timedOut = true;
         }
@@ -66,7 +72,7 @@ public sealed class ProcessGate : IProcessGate
             output.IsComplete);
     }
 
-    private static Process Start(ProcessRequest request)
+    private static ChildProcess Start(ProcessRequest request)
     {
         var path = ProgramLocator.Find(request.Program, Environment.GetEnvironmentVariable("PATH"))
             ?? throw new ImpactException(ImpactExitCode.Prerequisite, $"The program '{request.Program}' was not found in PATH.");
@@ -95,8 +101,7 @@ public sealed class ProcessGate : IProcessGate
 
         try
         {
-            return Process.Start(start)
-                ?? throw new ImpactException(ImpactExitCode.Prerequisite, $"The program '{path}' did not start.");
+            return ChildProcess.Start(start);
         }
         catch (Win32Exception ex)
         {
@@ -104,13 +109,13 @@ public sealed class ProcessGate : IProcessGate
         }
     }
 
-    private static async Task WriteInputAsync(Process process, string? text)
+    private static async Task WriteInputAsync(ChildProcess process, string? text)
     {
         try
         {
             if (text is not null)
-                await process.StandardInput.WriteAsync(text).ConfigureAwait(false);
-            process.StandardInput.Close();
+                await process.Input.WriteAsync(text).ConfigureAwait(false);
+            process.Input.Close();
         }
         catch (IOException)
         {
@@ -118,9 +123,9 @@ public sealed class ProcessGate : IProcessGate
         }
     }
 
-    private static async Task StopAsync(Process process, ProcessTree tree)
+    private static async Task StopAsync(ChildProcess process)
     {
-        tree.Stop();
+        process.Stop();
         using var limit = new CancellationTokenSource(DrainLimit);
         try
         {
