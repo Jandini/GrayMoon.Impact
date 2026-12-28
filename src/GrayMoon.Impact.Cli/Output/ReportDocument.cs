@@ -67,14 +67,19 @@ internal sealed record ChangedFileDocument(
 internal sealed record ReasonDocument(string Code, string? Path);
 
 /// <param name="Counts">The sum of all projects, or null when no project gave a count.</param>
-internal sealed record ExecutionDocument(CountsDocument? Counts, IReadOnlyList<ProjectRunDocument> Projects);
+/// <param name="MissedTests">The failed tests of a shadow run that are not in the plan, or null without a shadow run.</param>
+internal sealed record ExecutionDocument(CountsDocument? Counts, IReadOnlyList<MissedTestDocument>? MissedTests, IReadOnlyList<ProjectRunDocument> Projects);
+
+internal sealed record MissedTestDocument(string Project, string? ClassName, string Name);
 
 internal sealed record CountsDocument(int Total, int Passed, int Failed, int Skipped);
 
+/// <param name="InPlan">False only in a shadow run.</param>
 internal sealed record ProjectRunDocument(
-    string Path, string Status, int? ExitCode, CountsDocument? Counts, IReadOnlyList<FailedTestDocument> FailedTests, string? Message, long DurationMs);
+    string Path, bool InPlan, string Status, int? ExitCode, CountsDocument? Counts, IReadOnlyList<FailedTestDocument> FailedTests, string? Message, long DurationMs);
 
-internal sealed record FailedTestDocument(string Name, string? ClassName, string? Message);
+/// <param name="Verdict">"included", "missed" or "unknown", or null without a shadow run.</param>
+internal sealed record FailedTestDocument(string Name, string? ClassName, string? Message, string? Verdict);
 
 /// <param name="Status">"ok", "note", "warning" or "failed".</param>
 internal sealed record CheckDocument(string Name, string Status, string Message);

@@ -3,6 +3,7 @@ using GrayMoon.Impact.Core.Git;
 using GrayMoon.Impact.Core.Processes;
 using GrayMoon.Impact.Core.Running;
 using GrayMoon.Impact.Core.Tests.Support;
+using static GrayMoon.Impact.Core.Tests.Support.Projects;
 
 namespace GrayMoon.Impact.Core.Tests.Running;
 
@@ -55,6 +56,38 @@ public sealed class ImpactPipelineRunTests : ImpactPipelineTests
         var run = Assert.Single(report.Runs!);
         Assert.Equal("app.tests/app.tests.csproj", run.Path);
         Assert.Equal("T.Holds", Assert.Single(run.Tests).Name);
+    }
+}
+
+public sealed class ImpactPipelineShadowTests : ImpactPipelineTests
+{
+    [Fact]
+    public async Task A_shadow_run_finds_a_failed_test_that_the_plan_does_not_contain()
+    {
+        // This test reads a source file, and no project reference shows it.
+        var file = Path.Combine(Fixture.Git.Root, "core", "Number.cs");
+        Fixture.Git.Write("alone/Alone.csproj", Library());
+        Fixture.AddTests("alone.tests", "../alone/Alone.csproj", $"System.IO.File.ReadAllText(@\"{file}\").Contains(\"One => 1\")");
+        Fixture.Git.Commit();
+        Fixture.Git.Write("core/Number.cs", "public static class Number { public static int One => 3; }");
+
+        var report = await ExecuteAsync(ImpactMode.Shadow);
+
+        Assert.Equal((ImpactOutcome.TestsFailed, ImpactExitCode.TestFailed), (report.Outcome, report.ExitCode));
+        Assert.Equal(
+            ["alone.tests Missed", "app.tests Included", "core.tests Included", "link.tests Included"],
+            report.Runs!.Select(run => $"{Path.GetDirectoryName(run.Path)} {ShadowComparison.Compare(report.Analysis!.Plan, run, Assert.Single(run.Tests))}"));
+    }
+
+    [Fact]
+    public async Task A_shadow_run_starts_the_full_suite_also_when_the_plan_is_empty()
+    {
+        Fixture.Git.Write("README.md", "new");
+
+        var report = await ExecuteAsync(ImpactMode.Shadow);
+
+        Assert.Empty(report.Analysis!.Plan.Projects);
+        Assert.Equal((ImpactOutcome.Passed, 3), (report.Outcome, report.Runs!.Count));
     }
 }
 

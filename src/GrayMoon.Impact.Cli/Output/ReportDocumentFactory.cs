@@ -2,6 +2,7 @@ using System.Text.Json;
 using GrayMoon.Impact.Core;
 using GrayMoon.Impact.Core.Doctor;
 using GrayMoon.Impact.Core.Running;
+using GrayMoon.Impact.Core.Selection;
 using static GrayMoon.Impact.Cli.Output.TextCleaner;
 
 namespace GrayMoon.Impact.Cli.Output;
@@ -39,7 +40,7 @@ internal static class ReportDocumentFactory
             FullSuite = plan?.IsFullSuite ?? false,
             Reasons = [.. (plan?.FullSuiteReasons ?? []).Select(reason => new ReasonDocument(reason.Code, reason.Path is null ? null : Clean(reason.Path)))],
             Projects = CleanAll((plan?.Projects ?? []).Select(project => project.Path)),
-            Execution = report.Runs is null ? null : Create(report.Runs),
+            Execution = report.Runs is null ? null : Create(report.Runs, plan!, report.Request.Mode == ImpactMode.Shadow),
             Diagnostics = [.. diagnostics],
             TimingsMs = new TimingsDocument((long)report.AnalysisTime.TotalMilliseconds, (long?)report.TestTime?.TotalMilliseconds),
             RunOutputs = [.. (report.Runs ?? []).Select(run => CleanLines(run.Output))],
@@ -59,21 +60,30 @@ internal static class ReportDocumentFactory
     /// <summary>The name of a value in the document, for example "testsFailed".</summary>
     public static string Name<T>(T value) where T : struct, Enum => JsonNamingPolicy.CamelCase.ConvertName(value.ToString());
 
-    private static ExecutionDocument Create(IReadOnlyList<ProjectRun> runs)
+    private static ExecutionDocument Create(IReadOnlyList<ProjectRun> runs, TestPlan plan, bool isShadow)
     {
         var counts = runs.Select(run => run.Counts).OfType<TestCounts>().ToList();
         return new ExecutionDocument(
             counts.Count == 0 ? null : Create(counts.Aggregate((left, right) => left + right)),
+            isShadow
+                ? [.. runs.SelectMany(run => Failed(run)
+                    .Where(test => ShadowComparison.Compare(plan, run, test) == ShadowVerdict.Missed)
+                    .Select(test => new MissedTestDocument(Clean(run.Path), test.ClassName is null ? null : Clean(test.ClassName), Clean(test.Name))))]
+                : null,
             [.. runs.Select(run => new ProjectRunDocument(
                 Clean(run.Path),
+                ShadowComparison.Contains(plan, run),
                 Name(run.Status),
                 run.ExitCode,
                 run.Counts is null ? null : Create(run.Counts),
-                [.. run.Tests.Where(test => test.Status == TestResultStatus.Failed).Select(test => new FailedTestDocument(
-                    Clean(test.Name), test.ClassName is null ? null : Clean(test.ClassName), test.Message is null ? null : CleanLines(test.Message)))],
+                [.. Failed(run).Select(test => new FailedTestDocument(
+                    Clean(test.Name), test.ClassName is null ? null : Clean(test.ClassName), test.Message is null ? null : CleanLines(test.Message),
+                    isShadow ? Name(ShadowComparison.Compare(plan, run, test)) : null))],
                 run.Message is null ? null : CleanLines(run.Message),
                 (long)run.Duration.TotalMilliseconds))]);
     }
+
+    private static IEnumerable<TestResult> Failed(ProjectRun run) => run.Tests.Where(test => test.Status == TestResultStatus.Failed);
 
     private static CountsDocument Create(TestCounts counts) => new(counts.Total, counts.Passed, counts.Failed, counts.Skipped);
 

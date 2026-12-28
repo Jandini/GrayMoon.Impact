@@ -12,6 +12,9 @@ public enum ImpactMode
     /// <summary>Shows the plan of a run.</summary>
     DryRun,
     Run,
+
+    /// <summary>Runs the full suite and compares its failed tests with the plan.</summary>
+    Shadow,
 }
 
 public sealed record ImpactRequest(ImpactMode Mode, AnalysisRequest Analysis)

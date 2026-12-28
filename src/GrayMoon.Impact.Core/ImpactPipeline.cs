@@ -39,9 +39,12 @@ public sealed class ImpactPipeline(IProcessGate gate, IProgressObserver? observe
                 return Report(ImpactOutcome.NoChange, ImpactExitCode.Success);
             }
 
-            var projects = analysis.Plan.Projects;
+            // A shadow run without a planned project is important: each failed test is then a missed test.
+            var projects = request.Mode == ImpactMode.Shadow
+                ? [.. analysis.Projects!.Projects.Where(project => project.IsTestProject).OrderBy(project => project.Path, StringComparer.Ordinal)]
+                : analysis.Plan.Projects;
             if (projects.Count == 0)
-                return Report(analysis.Plan.IsFullSuite ? ImpactOutcome.NoTestProjects : ImpactOutcome.NoAffectedTests, ImpactExitCode.Success);
+                return Report(analysis.Plan.IsFullSuite || request.Mode == ImpactMode.Shadow ? ImpactOutcome.NoTestProjects : ImpactOutcome.NoAffectedTests, ImpactExitCode.Success);
             if (request.Mode == ImpactMode.Analyze)
                 return Report(ImpactOutcome.Planned, ImpactExitCode.Success);
 

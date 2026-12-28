@@ -39,6 +39,8 @@ internal sealed class CliOptions
 
     public Option<bool> All { get; } = new("--all") { Description = "Run the full suite. This needs no base." };
 
+    public Option<bool> Shadow { get; } = new("--shadow") { Description = "Run the full suite and list each failed test that is not in the plan. This measures the selection and saves no time." };
+
     public Option<bool> DryRun { get; } = new("--dry-run") { Description = "Show the plan of the run and start no test. This can restore projects." };
 
     public Option<TimeSpan?> Timeout { get; } = new("--timeout") { Description = "The time limit for each test project, for example 90s, 10m or 1h. The default is no limit.", HelpName = "time", CustomParser = ParseTime };
@@ -58,6 +60,10 @@ internal sealed class CliOptions
 
         if (Has(All) && Has(Base))
             command.AddError("The options --all and --base cannot be used together.");
+        if (Has(All) && Has(Shadow))
+            command.AddError("The options --all and --shadow cannot be used together.");
+        if (Has(Shadow) && Has(DryRun))
+            command.AddError("The options --shadow and --dry-run cannot be used together.");
         if (Has(Head) && !Has(Base))
             command.AddError("The option --head needs --base.");
         if (Has(MergeBase) && !Has(Base))

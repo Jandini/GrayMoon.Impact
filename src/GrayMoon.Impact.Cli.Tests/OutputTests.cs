@@ -39,11 +39,11 @@ public sealed partial class OutputTests
             TimeSpan.FromSeconds(4));
     }
 
-    private static string Render(OutputFormat format, bool quiet = false, bool verbose = false, bool noColor = false)
+    private static string Render(OutputFormat format, bool quiet = false, bool verbose = false, bool noColor = false, ReportDocument? document = null)
     {
         using var writer = new StringWriter();
         var environment = new CliEnvironment(writer, TextWriter.Null, false, false, "", _ => null, new ProcessGate());
-        new CliOutput(environment, format, quiet, verbose, noColor).Write(Document);
+        new CliOutput(environment, format, quiet, verbose, noColor).Write(document ?? Document);
         return writer.ToString().ReplaceLineEndings("\n");
     }
 
@@ -128,6 +128,46 @@ public sealed partial class OutputTests
         // No result file gave a count for the failed build.
         Assert.Equal(JsonValueKind.Null, runs[1].GetProperty("counts").ValueKind);
         Assert.Equal(3, root.GetProperty("execution").GetProperty("counts").GetProperty("total").GetInt32());
+    }
+
+    [Fact]
+    public void Each_format_shows_each_missed_test_of_a_shadow_run()
+    {
+        var report = CreateReport();
+        var tests = new TestResult[] { new("N.T.F", "N.T", TestResultStatus.Failed, null), new("G", null, TestResultStatus.Failed, null) };
+        report = report with
+        {
+            Request = report.Request with { Mode = ImpactMode.Shadow },
+            Analysis = report.Analysis! with { Plan = report.Analysis.Plan with { Projects = [report.Analysis.Plan.Projects[1]] } },
+            Runs = [report.Runs![0] with { Tests = tests }, report.Runs[1] with { Tests = [tests[0]] }],
+        };
+        var document = ReportDocumentFactory.Create("run", report);
+
+        foreach (var (format, quiet) in new[] { (OutputFormat.Plain, false), (OutputFormat.Plain, true), (OutputFormat.Rich, true) })
+        {
+            var text = Render(format, quiet, document: document);
+            Assert.Contains("Shadow run: 3 failed tests: 1 included, 1 missed, 1 unknown", text);
+            Assert.Contains("MISSED t/T.csproj: N.T.F", text);
+        }
+
+        var execution = JsonDocument.Parse(Render(OutputFormat.Json, document: document)).RootElement.GetProperty("execution");
+        Assert.Equal("N.T.F", Assert.Single(execution.GetProperty("missedTests").EnumerateArray()).GetProperty("name").GetString());
+        Assert.False(execution.GetProperty("projects")[0].GetProperty("inPlan").GetBoolean());
+        Assert.DoesNotContain("Shadow", Render(OutputFormat.Plain));
+    }
+
+    [Fact]
+    public void A_shadow_run_without_a_missed_test_does_not_claim_a_proof()
+    {
+        var report = CreateReport();
+        report = report with
+        {
+            Request = report.Request with { Mode = ImpactMode.Shadow },
+            Outcome = ImpactOutcome.Passed,
+            Runs = [report.Runs![0] with { Status = ProjectRunStatus.Passed, Tests = [] }],
+        };
+
+        Assert.Contains("This does not prove that the selection is complete.", Render(OutputFormat.Plain, quiet: true, document: ReportDocumentFactory.Create("run", report)));
     }
 
     [Theory]

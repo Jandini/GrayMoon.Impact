@@ -65,8 +65,8 @@ internal sealed class CliApplication(CliEnvironment environment)
         var run = new Command("run", "Runs the affected test projects with 'dotnet test' and VSTest. This executes code of the repository.");
         _options.AddTo(
             run, _options.Path, _options.Solution, _options.Base, _options.Head, _options.MergeBase, _options.All, _options.Level,
-            _options.DryRun, _options.Timeout, _options.Configuration, _options.Format, _options.Quiet, _options.Verbose, _options.NoColor);
-        run.SetAction((result, token) => ExecuteAsync(result, "run", result.GetValue(_options.DryRun) ? ImpactMode.DryRun : ImpactMode.Run, token));
+            _options.Shadow, _options.DryRun, _options.Timeout, _options.Configuration, _options.Format, _options.Quiet, _options.Verbose, _options.NoColor);
+        run.SetAction((result, token) => ExecuteAsync(result, "run", result.GetValue(_options.Shadow) ? ImpactMode.Shadow : result.GetValue(_options.DryRun) ? ImpactMode.DryRun : ImpactMode.Run, token));
 
         root.Subcommands.Add(analyze);
         root.Subcommands.Add(run);

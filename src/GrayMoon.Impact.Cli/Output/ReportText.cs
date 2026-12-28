@@ -45,7 +45,7 @@ internal static class ReportText
                 yield return new($"  {project}");
         }
 
-        foreach (var line in Execution(report, quiet, verbose).Concat(Diagnostics(report)))
+        foreach (var line in Execution(report, quiet, verbose).Concat(Shadow(report)).Concat(Diagnostics(report)))
             yield return line;
 
         yield return new("");
@@ -141,6 +141,23 @@ internal static class ReportText
         }
     }
 
+    private static IEnumerable<ReportLine> Shadow(ReportDocument report)
+    {
+        if (report.Execution is not { MissedTests: { } missed } execution)
+            yield break;
+
+        var failed = execution.Projects.SelectMany(project => project.FailedTests).ToList();
+        var unknown = failed.Count(test => test.Verdict == "unknown");
+        yield return new("");
+        yield return new($"Shadow run: {failed.Count} failed tests: {failed.Count - missed.Count - unknown} included, {missed.Count} missed, {unknown} unknown", LineStyle.Heading);
+        foreach (var test in missed)
+            yield return new($"  MISSED {test.Project}: {test.Name}", LineStyle.Bad);
+        foreach (var project in execution.Projects.Where(project => !project.InPlan && project.Status is not ("passed" or "testsFailed")))
+            yield return new($"  MISSED {project.Path}: the project gave no complete result and is not in the plan", LineStyle.Bad);
+        if (missed.Count == 0)
+            yield return new("  This does not prove that the selection is complete.");
+    }
+
     public static string Summary(ProjectRunDocument project)
     {
         var label = project.Status switch
@@ -183,7 +200,7 @@ internal static class ReportText
             "noChange" => "There is no change. No test started.",
             "noAffectedTests" => "The change affects no test. No test started.",
             "noTestProjects" => "The project scope has no test project. No test started.",
-            "passed" => $"All planned tests passed.{tests}",
+            "passed" => $"{(report.Execution?.MissedTests is null ? "All planned tests" : "All tests of the full suite")} passed.{tests}",
             "testsFailed" => $"Tests failed.{tests}",
             "buildOrRunnerFailed" => $"A restore, a build or the runner failed.{tests}",
             "prerequisiteMissing" => report.Checks is null ? "A prerequisite is missing, or the comparison is not possible. No test started." : "A prerequisite is missing.",
