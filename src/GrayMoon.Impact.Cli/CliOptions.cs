@@ -37,6 +37,8 @@ internal sealed class CliOptions
 
     public Option<bool> ExperimentalTestSelection { get; } = new("--experimental-test-selection") { Description = "Opt in to provisional IL-based individual test selection. Builds an isolated baseline and uses conservative project fallback. Run the full suite before merging." };
 
+    public Option<bool> Indexed { get; } = new("--indexed") { Description = "Use the experimental recorded dependency index; fall back to project selection when incomplete." };
+
     public Option<bool> All { get; } = new("--all") { Description = "Run the full suite. This needs no base." };
 
     public Option<bool> Shadow { get; } = new("--shadow") { Description = "Run the full suite and list each failed test that is not in the plan. This measures the selection and saves no time." };

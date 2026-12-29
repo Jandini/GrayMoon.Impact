@@ -7,6 +7,7 @@ using GrayMoon.Impact.Core;
 using GrayMoon.Impact.Core.Analysis;
 using GrayMoon.Impact.Core.Doctor;
 using GrayMoon.Impact.Core.Git;
+using GrayMoon.Impact.Core.Indexing;
 
 namespace GrayMoon.Impact.Cli;
 
@@ -59,13 +60,13 @@ internal sealed class CliApplication(CliEnvironment environment)
         var analyze = new Command("analyze", "Shows the plan. It starts no build, no restore and no test.");
         _options.AddTo(
             analyze, _options.Path, _options.Solution, _options.Base, _options.Head, _options.MergeBase,
-            _options.Configuration, _options.Format, _options.Quiet, _options.Verbose, _options.NoColor);
+            _options.Indexed, _options.Configuration, _options.Format, _options.Quiet, _options.Verbose, _options.NoColor);
         analyze.SetAction((result, token) => ExecuteAsync(result, "analyze", ImpactMode.Analyze, token));
 
         var run = new Command("run", "Runs the affected test projects with 'dotnet test' and VSTest. This executes code of the repository.");
         _options.AddTo(
             run, _options.Path, _options.Solution, _options.Base, _options.Head, _options.MergeBase, _options.All,
-            _options.Shadow, _options.DryRun, _options.ExperimentalTestSelection, _options.Timeout, _options.Configuration, _options.Format, _options.Quiet, _options.Verbose, _options.NoColor);
+            _options.Shadow, _options.DryRun, _options.ExperimentalTestSelection, _options.Indexed, _options.Timeout, _options.Configuration, _options.Format, _options.Quiet, _options.Verbose, _options.NoColor);
         run.SetAction((result, token) => ExecuteAsync(result, "run", result.GetValue(_options.Shadow) ? ImpactMode.Shadow : result.GetValue(_options.DryRun) ? ImpactMode.DryRun : ImpactMode.Run, token));
 
         root.Subcommands.Add(analyze);
@@ -76,6 +77,14 @@ internal sealed class CliApplication(CliEnvironment environment)
             doctor, _options.Path, _options.Solution, _options.Configuration, _options.Format, _options.Quiet, _options.Verbose, _options.NoColor);
         doctor.SetAction(ExamineAsync);
         root.Subcommands.Add(doctor);
+        var index = new Command("index", "Build and record a dependency index using isolated woven assemblies. Requires a clean checkout.");
+        _options.AddTo(index, _options.Path, _options.Configuration);
+        index.SetAction(IndexAsync);
+        root.Subcommands.Add(index);
+        var status = new Command("status", "Show the local recorded dependency index and its baseline.");
+        _options.AddTo(status, _options.Path, _options.Configuration);
+        status.SetAction(IndexStatusAsync);
+        root.Subcommands.Add(status);
         return root;
     }
 
@@ -96,6 +105,7 @@ internal sealed class CliApplication(CliEnvironment environment)
             Timeout = result.GetValue(_options.Timeout),
             IsCi = environment.IsCi,
             ExperimentalTestSelection = result.GetValue(_options.ExperimentalTestSelection),
+            UseRecordedIndex = result.GetValue(_options.Indexed),
         };
 
         var output = CreateOutput(result);
@@ -103,6 +113,41 @@ internal sealed class CliApplication(CliEnvironment environment)
             observer => new ImpactPipeline(environment.Gate, observer).ExecuteAsync(request, cancellationToken)).ConfigureAwait(false);
         output.Write(ReportDocumentFactory.Create(command, report));
         return (int)report.ExitCode;
+    }
+
+    private async Task<int> IndexAsync(ParseResult result, CancellationToken token)
+    {
+        try
+        {
+            var recorded = await new IndexBuilder(environment.Gate).BuildAsync(
+                FullPath(result.GetValue(_options.Path) ?? "."), result.GetValue(_options.Configuration) ?? "Debug",
+                message => environment.Error.WriteLine(TextCleaner.Clean(message)), token).ConfigureAwait(false);
+            environment.Out.WriteLine($"Recorded {recorded.Tests} test methods in {recorded.Recorded}/{recorded.Projects} projects.");
+            environment.Out.WriteLine(recorded.Path);
+            return recorded.Recorded == recorded.Projects ? 0 : (int)ImpactExitCode.Analysis;
+        }
+        catch (OperationCanceledException) { return (int)ImpactExitCode.Cancelled; }
+        catch (ImpactException ex) { environment.Error.WriteLine(TextCleaner.Clean(ex.Message)); return (int)ex.ExitCode; }
+        catch (Exception ex) { environment.Error.WriteLine(TextCleaner.Clean(ex.Message)); return (int)ImpactExitCode.Analysis; }
+    }
+
+    private async Task<int> IndexStatusAsync(ParseResult result, CancellationToken token)
+    {
+        try
+        {
+            var git = await GitAdapter.OpenAsync(environment.Gate, FullPath(result.GetValue(_options.Path) ?? "."), token).ConfigureAwait(false);
+            var config = result.GetValue(_options.Configuration) ?? "Debug";
+            var index = IndexStore.Read(git.Root, config);
+            if (index is null) { environment.Out.WriteLine("No readable index for " + config + ". Run gm-impact index."); return 0; }
+            var changes = await git.ReadChangeSetAsync(new ComparisonRequest(), token).ConfigureAwait(false);
+            environment.Out.WriteLine($"Baseline: {index.Commit}; configuration: {config}");
+            environment.Out.WriteLine($"Projects: {index.Recordings.Length}/{index.Projects.Length}; test methods: {index.Recordings.Sum(p => p.Tests.Count)}");
+            environment.Out.WriteLine(index.Commit == changes.Comparison.Head ? "Index baseline matches HEAD." : "Index baseline differs from HEAD; use --base with the recorded commit or refresh.");
+            environment.Out.WriteLine(IndexStore.Location(git.Root, config));
+            return 0;
+        }
+        catch (OperationCanceledException) { return (int)ImpactExitCode.Cancelled; }
+        catch (ImpactException ex) { environment.Error.WriteLine(TextCleaner.Clean(ex.Message)); return (int)ex.ExitCode; }
     }
 
     private async Task<int> ExamineAsync(ParseResult result, CancellationToken cancellationToken)

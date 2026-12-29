@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+    <ProjectReference Include="..\GrayMoon.Impact.Recorder\GrayMoon.Impact.Recorder.csproj" />
   </ItemGroup>
 
   <ItemGroup>

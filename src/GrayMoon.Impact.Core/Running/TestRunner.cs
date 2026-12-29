@@ -27,7 +27,10 @@ public sealed partial class TestRunner(IProcessGate gate)
                 arguments.AddRange(["--configuration", configuration]);
 
             if (selection is not null)
-                arguments.AddRange(["--no-build", "--no-restore", "--filter", selection.Filter]);
+            {
+                if (!selection.RequiresBuild) arguments.AddRange(["--no-build", "--no-restore"]);
+                arguments.AddRange(["--filter", selection.Filter]);
+            }
 
             var result = await gate.RunAsync(DotnetCommand.Create(root, timeout, arguments), cancellationToken).ConfigureAwait(false);
             var run = Evaluate(project, result, results.FullName, timeout, clock.Elapsed);

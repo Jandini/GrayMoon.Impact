@@ -26,6 +26,7 @@ public sealed record ImpactRequest(ImpactMode Mode, AnalysisRequest Analysis)
     public bool IsCi { get; init; }
 
     public bool ExperimentalTestSelection { get; init; }
+    public bool UseRecordedIndex { get; init; }
 }
 
 /// <summary>The final result of a command. The names are stable, because the JSON document contains them.</summary>

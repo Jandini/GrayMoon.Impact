@@ -55,6 +55,35 @@ To remove the development installation, delete `~/.graymoon/impact/dev` and remo
 its PATH entry or the marked PowerShell profile block. Official release packaging
 with `dev/Pack.ps1` is unchanged.
 
+## Experimental recorded dependency index (POC)
+
+From a clean, committed checkout:
+
+```powershell
+gm-impact index
+gm-impact status
+# Make an edit:
+gm-impact analyze --indexed --format json
+gm-impact run --indexed
+gm-impact run --indexed --shadow
+```
+
+Indexing builds and weaves private copies of net10.0 xUnit/VSTest test outputs,
+records test-to-source-file and supported file-access dependencies, and writes
+a local, checkout/configuration-specific index. The indexed fast path uses Git
+and the index without building, weaving or invoking MSBuild for analysis.
+Normal filtered runs compile as needed and use unmodified assemblies.
+Use the same configuration for index and run. After committing, use
+`--base <recorded-commit>` or refresh the index.
+
+The POC requires complete recording coverage across the test-project inventory
+for the fast path. Incomplete recordings, added/deleted/unknown files and
+unsupported frameworks fall back to the original project selector. It is
+opt-in and does not prove future reachability: new branches, DI registration
+changes, shared state and external calls can invalidate historical evidence.
+Run the full suite before merging. See
+[recorded dependency index](docs/design/recorded-dependency-index.md).
+
 ## Use
 
 ```

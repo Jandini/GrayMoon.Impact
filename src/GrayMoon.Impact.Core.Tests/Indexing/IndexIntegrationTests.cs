@@ -1,0 +1,61 @@
+using GrayMoon.Impact.Core.Analysis;
+using GrayMoon.Impact.Core.Indexing;
+using GrayMoon.Impact.Core.Processes;
+using GrayMoon.Impact.Core.Tests.Support;
+using static GrayMoon.Impact.Core.Tests.Support.Projects;
+
+namespace GrayMoon.Impact.Core.Tests.Indexing;
+
+public sealed class IndexIntegrationTests
+{
+    [Fact]
+    public async Task Records_and_selects_individual_CSharp_and_JavaScript_dependencies()
+    {
+        using var git = new GitFixture();
+        git.Write(".gitignore", "**/bin/\n**/obj/\n");
+        git.Write("app/App.csproj", Library());
+        git.Write("app/Number.cs", "namespace Demo; public static class Number { public static int Get() => 1; }");
+        git.Write("app/data.js", "one");
+        git.Write("tests/Tests.csproj", Library(XunitOnVsTest + Reference("../app/App.csproj")));
+        git.Write("tests/Tests.cs", """
+            namespace Demo;
+            public class Tests
+            {
+                [Xunit.Fact] public void Dependent() => Xunit.Assert.Equal(1, Number.Get());
+                [Xunit.Fact] public void Reader() => Xunit.Assert.Equal("one",
+                    System.IO.File.ReadAllText(System.IO.Path.Combine(System.AppContext.BaseDirectory, "../../../../app/data.js")));
+                [Xunit.Fact] public void Independent() => Xunit.Assert.True(true);
+            }
+            """);
+        git.Commit();
+        var gate = new ProcessGate();
+        try
+        {
+            var recorded = await new IndexBuilder(gate).BuildAsync(git.Root, "Debug", null, default);
+            Assert.Equal(1, recorded.Recorded);
+            Assert.Equal(3, recorded.Tests);
+            var index = IndexStore.Read(git.Root, "Debug");
+            Assert.NotNull(index);
+            Assert.Contains("Demo.Tests.Reader", Assert.Single(index.Recordings).Dependencies["app/data.js"]);
+
+            git.Write("app/data.js", "two");
+            var report = await new ImpactPipeline(gate).ExecuteAsync(
+                new ImpactRequest(ImpactMode.Run, new AnalysisRequest(git.Root) { AllowChanges = true })
+                { UseRecordedIndex = true }, default);
+            Assert.NotNull(report.Analysis);
+            Assert.True(report.Analysis.Plan.MethodSelections.TryGetValue("tests/Tests.csproj", out var selection),
+                string.Join("\n", report.Analysis.Warnings.Select(w => w.Message)) + "\n" + report.Error);
+            Assert.NotNull(selection);
+            Assert.Equal("Demo.Tests.Reader", Assert.Single(selection.Methods).Key);
+            Assert.Equal(ImpactOutcome.TestsFailed, report.Outcome);
+            Assert.Equal("Demo.Tests.Reader", Assert.Single(Assert.Single(report.Runs!).Tests).Name);
+
+            git.Write("app/data.js", "one");
+            git.Write("app/Number.cs", "namespace Demo; public static class Number { public static int Get() => 2; }");
+            var plan = await new ImpactPipeline(gate).ExecuteAsync(
+                new ImpactRequest(ImpactMode.Analyze, new AnalysisRequest(git.Root)) { UseRecordedIndex = true }, default);
+            Assert.Equal("Demo.Tests.Dependent", Assert.Single(Assert.Single(plan.Analysis!.Plan.MethodSelections).Value.Methods).Key);
+        }
+        finally { File.Delete(IndexStore.Location(git.Root, "Debug")); }
+    }
+}

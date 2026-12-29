@@ -4,6 +4,7 @@ using GrayMoon.Impact.Core.Processes;
 using GrayMoon.Impact.Core.Running;
 using GrayMoon.Impact.Core.Selection.FineGrained;
 using GrayMoon.Impact.Core.Git;
+using GrayMoon.Impact.Core.Indexing;
 
 namespace GrayMoon.Impact.Core;
 
@@ -31,8 +32,14 @@ public sealed class ImpactPipeline(IProcessGate gate, IProgressObserver? observe
         try
         {
             observer?.AnalysisStarted();
-            analysis = await new ImpactAnalyzer(gate).AnalyzeAsync(request.Analysis with { RequireInventory = request.Mode == ImpactMode.Shadow }, cancellationToken).ConfigureAwait(false);
-            if (request.ExperimentalTestSelection && request.Mode is ImpactMode.Run or ImpactMode.Shadow && !request.Analysis.All)
+            if (request.UseRecordedIndex && !request.Analysis.All)
+                analysis = await new IndexedPlanner(gate).TryAnalyzeAsync(request.Analysis, cancellationToken).ConfigureAwait(false);
+            var indexed = analysis is not null;
+            analysis ??= await new ImpactAnalyzer(gate).AnalyzeAsync(request.Analysis with { RequireInventory = request.Mode == ImpactMode.Shadow }, cancellationToken).ConfigureAwait(false);
+            if (request.UseRecordedIndex && !indexed && !request.Analysis.All)
+                analysis = analysis with { Warnings = [.. analysis.Warnings,
+                    new ImpactWarning("recorded-index-fallback", "", "No complete comparable index for this change; using project selection.")] };
+            if (!indexed && request.ExperimentalTestSelection && request.Mode is ImpactMode.Run or ImpactMode.Shadow && !request.Analysis.All)
                 analysis = await new FineGrainedPlanner(gate).RefineAsync(analysis, request.Analysis, cancellationToken).ConfigureAwait(false);
             analysisTime = clock.Elapsed;
 
