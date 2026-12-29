@@ -254,15 +254,25 @@ internal sealed class AssemblyImpact
         }
     }
 
+    internal static string? Incompatibility(Snapshot baseline, Snapshot current)
+    {
+        static string? Difference(Dictionary<string, string> a, Dictionary<string, string> b) =>
+            a.Keys.Concat(b.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+                .FirstOrDefault(key => !a.TryGetValue(key, out var x) || !b.TryGetValue(key, out var y) || x != y);
+        if (Difference(baseline.Shapes, current.Shapes) is { } shape)
+            return "Structural metadata differs: " + shape;
+        if (Difference(baseline.OtherFiles, current.OtherFiles) is { } file)
+            return "Output dependency differs: " + file;
+        if (!baseline.Bodies.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(current.Bodies.Keys))
+            return "Method inventory differs.";
+        if (!baseline.Tests.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(current.Tests.Keys))
+            return "Test method inventory differs.";
+        return null;
+    }
+
     internal static Selection? Compare(Snapshot baseline, Snapshot current, bool resourceChange = false)
     {
-        static bool Same(Dictionary<string, string> a, Dictionary<string, string> b) =>
-            a.Count == b.Count && a.All(pair => b.TryGetValue(pair.Key, out var value) && value == pair.Value);
-
-        if (!Same(baseline.Shapes, current.Shapes) || !Same(baseline.OtherFiles, current.OtherFiles) ||
-            !baseline.Bodies.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(current.Bodies.Keys) ||
-            !baseline.Tests.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(current.Tests.Keys))
-            return null;
+        if (Incompatibility(baseline, current) is not null) return null;
 
         var changed = current.Bodies.Where(pair => baseline.Bodies[pair.Key] != pair.Value).Select(pair => pair.Key).ToArray();
         if (changed.Length == 0 && !resourceChange) return null; // source-reading tests and unmodeled inputs can observe the edit

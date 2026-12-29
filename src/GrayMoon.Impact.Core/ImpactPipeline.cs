@@ -85,10 +85,13 @@ public sealed class ImpactPipeline(IProcessGate gate, IProgressObserver? observe
                 observer?.ProjectStarted(projects[index].Path, index + 1, projects.Count);
                 await VerifySelectionInputsAsync().ConfigureAwait(false);
                 var filter = request.Mode == ImpactMode.Shadow ? null : analysis.Plan.MethodSelections.GetValueOrDefault(projects[index].Path);
+                if (filter?.TestAssembly is { } assembly &&
+                    SnapshotCache.Key(assembly, filter.Assemblies, cancellationToken) != filter.OutputFingerprint)
+                    throw new ImpactException(ImpactExitCode.Analysis, "Build outputs changed after the method plan was prepared.");
                 var run = await runner.RunAsync(analysis.Root, projects[index], request.Analysis.Configuration, request.Timeout, cancellationToken, filter).ConfigureAwait(false);
-                await VerifySelectionInputsAsync().ConfigureAwait(false);
                 runs.Add(run);
                 observer?.ProjectEnded(run);
+                await VerifySelectionInputsAsync().ConfigureAwait(false);
             }
 
             return runs.Any(run => run.Status is not (ProjectRunStatus.Passed or ProjectRunStatus.TestsFailed)) ? Report(ImpactOutcome.BuildOrRunnerFailed, ImpactExitCode.BuildOrRunner)

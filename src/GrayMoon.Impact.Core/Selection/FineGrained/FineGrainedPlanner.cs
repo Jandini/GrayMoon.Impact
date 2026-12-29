@@ -72,6 +72,8 @@ internal sealed class FineGrainedPlanner(IProcessGate gate)
 
                     var oldGraph = cache.Read(before.TestAssembly, before.Assemblies, token, out var baselineHit);
                     var newGraph = cache.Read(after.TestAssembly, after.Assemblies, token, out var currentHit);
+                    if (AssemblyImpact.Incompatibility(oldGraph, newGraph) is { } difference)
+                        throw new InvalidDataException(difference);
                     var selected = AssemblyImpact.Compare(oldGraph, newGraph, resourceChange);
                     if (selected is null)
                         throw new InvalidDataException("No comparable body-only change, or build metadata/resources differ.");
@@ -84,7 +86,12 @@ internal sealed class FineGrainedPlanner(IProcessGate gate)
                     var selection = CreateFilter(newGraph, selected, discovery);
                     if (selection is null)
                         throw new InvalidDataException("Discovery did not reconcile with the graph, or the filter was not useful.");
-                    filters.Add(project.Path, selection);
+                    filters.Add(project.Path, selection with
+                    {
+                        TestAssembly = after.TestAssembly,
+                        Assemblies = after.Assemblies,
+                        OutputFingerprint = SnapshotCache.Key(after.TestAssembly, after.Assemblies, token),
+                    });
                     Warn(project.Path, $"Experimental selection: {selection.Methods.Count}/{selection.DiscoveredMethods} test methods, " +
                         $"{selected.ChangedMethods} changed IL bodies, {selected.WidenedMethods} dynamic-boundary seeds. " +
                         $"Graph cache: baseline {(baselineHit ? "hit" : "miss")}, current {(currentHit ? "hit" : "miss")}. " +
