@@ -153,7 +153,13 @@ The tool runs the selected test projects one after the other. When your workflow
 
 Always give `--base` in CI. Without it the tool compares with `HEAD` and finds no change in a clean checkout, so `run` stops with exit code 2.
 
-There is no proof that a saved CodeGraph index is correct on another computer or for another commit. Do not put `.codegraph` in a cache for `--level class`. A new index can take longer than the tests.
+A new CodeGraph index can take longer than the tests. For `--level class` in CI you can save the folder `.codegraph` in a cache:
+
+1. A job on `main` makes a full index with `codegraph init` and saves it. Put the operating system and the version of CodeGraph in the key.
+2. The job of a pull request restores it and runs `codegraph sync`, which indexes only the files that changed.
+3. The job of a pull request does not save it. A sync can keep an old reference or miss a new one in rare cases, and such errors add up when each sync starts from the one before. A missing reference can leave out a test, so keep the full suite before the merge.
+
+[What was measured](docs/evidence/roslyn-research.md#the-codegraph-database-in-github-actions). It was not run in GitHub Actions.
 
 ## Platforms
 

@@ -55,8 +55,9 @@ A class filter saves only the execution, not the build: `saving = execution x (1
 
 | Analysis | Time | Label |
 |---|---|---|
-| Project level | 7 to 20 s, 42 to 62 s in a clean clone, on a busy computer | measured |
+| Project level | 6 to 7 s, also in a clean clone. 7 to 62 s on a busy computer | measured |
 | CodeGraph, new index | 10 to 30 minutes, on a busy computer | measured |
+| CodeGraph, sync of 221 and 429 changed files | 142 and 419 s, on a busy computer | measured |
 | CodeGraph asked with an index | 174 and 337 s, on a busy computer. No class was narrowed | measured |
 | Roslyn, 11 and 21 projects, first time | 8.6 and 30.9 s (dotnet-tia) | read |
 | Roslyn on a GitHub runner for GrayMoon | 20 to 80 s | assumed |
@@ -65,14 +66,24 @@ For the App tests without the scripts (115 s) and a selected share of 50%, the b
 
 ## The CodeGraph database in GitHub Actions
 
-It would work, and a sync is always necessary. Read in the source of version 1.6.7, not run:
+It works, and a sync is always necessary. Measured with version 1.6.7 on Windows, not in GitHub Actions:
+
+| Test | Sync | New index | Difference |
+|---|---|---|---|
+| 24 commits, 221 changed files | 142 s | 1,203 s | None: 51,216 symbols and 166,644 references are the same |
+| The database of the first test, copied into a new checkout in a different folder, 429 changed files | 419 s | 864 s | The symbols are the same. 38 of 185,613 references are missing |
+| Four small files with the special cases below | | | 2 old references stay, 1 new one is missing |
+
+The 38 references all go to GrayMoon methods or types with the names `Contains`, `Enqueue` and `List`. The lines that were examined use the types of .NET with these names, so the new index is wrong there and the sync is right. No real reference was found missing. But a sync does not always give the result of a new index, and a missing reference can leave out a test.
+
+Read in the source:
 
 - The size and time of a file are only a first check, and the content hash decides. A new checkout is no problem. File paths are relative.
 - Added, changed and deleted files are found. A full index is not necessary.
 - References in unchanged files are resolved again when a file adds a **new** name. They are **not** resolved again for an overload in a file that already had the name, for a name with more than 500 links, or when only a type changes. No status field reports this.
 - So errors can add up when each job saves the result of its sync. Only the database of a full index may be saved.
 
-Recommendation: do not save it. It saves only the time of the index, and the class level that uses it misses 11 of 36 C# forms and narrowed none of the measured commits (see [selection.md](selection.md)).
+Recommendation: use a cache only together with `--level class`, save it only from a full index on `main`, and keep a full suite before the merge. The README has the steps. The cache saves only the time of the index: the class level misses 11 of 36 C# forms and narrowed none of the measured commits (see [selection.md](selection.md)).
 
 ## Which design would be right
 
@@ -99,5 +110,5 @@ Then try dotnet-tia first, in a clone without credentials, over the same commits
 
 ## Not checked
 
-- dotnet-tia and the sync of CodeGraph were not run. The times of others come from their own pages.
+- dotnet-tia was not run. The sync of CodeGraph was not run on a GitHub runner. The times of others come from their own pages.
 - The split of the script tests was not tried.
