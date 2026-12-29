@@ -40,12 +40,15 @@ public sealed partial class TestRunner(IProcessGate gate)
         var tests = new List<TestResult>();
         string? message = null;
         var files = Directory.GetFiles(folder, "*.trx", SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToList();
+        var runIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var path in files)
         {
             try
             {
                 var file = ResultFile.Read(path);
                 tests.AddRange(file.Tests);
+                if (file.RunId is { } id && !runIds.Add(id))
+                    message ??= "Duplicate test run identity in the result files.";
                 message ??= file.RunnerErrors.Count > 0 ? FirstLines(file.RunnerErrors[0])
                     : file.Tests.Count == 0 ? "A result file contains no test."
                     : null;
@@ -74,8 +77,10 @@ public sealed partial class TestRunner(IProcessGate gate)
                 : Create(ProjectRunStatus.RunnerFailed, $"'dotnet test' ended with exit code {result.ExitCode} and gave no result file. {DotnetCommand.LastLines(result)}");
         }
 
-        if (files.Count < project.TestFrameworkCount)
+        if (files.Count != project.TestFrameworkCount)
             message ??= $"'dotnet test' gave {files.Count} of {project.TestFrameworkCount} result files, one for each target framework.";
+        if (!result.OutputComplete)
+            message ??= "The test runner output was incomplete.";
         // Another part of the run failed, for example the cleanup after the last test.
         if (result.ExitCode != 0 && failed == 0)
             message ??= $"'dotnet test' ended with exit code {result.ExitCode}, but no test failed. {DotnetCommand.LastLines(result)}";

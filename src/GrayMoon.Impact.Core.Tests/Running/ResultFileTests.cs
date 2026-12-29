@@ -9,7 +9,7 @@ namespace GrayMoon.Impact.Core.Tests.Running;
 public sealed class ResultFileTests : IDisposable
 {
     private const string Start = """<?xml version="1.0"?><TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">""";
-    private const string OneTest = Start + """<Results><UnitTestResult testId="1" testName="A" outcome="Passed" /></Results><ResultSummary outcome="Completed" /></TestRun>""";
+    private const string OneTest = Start + """<Results><UnitTestResult testId="1" testName="A" outcome="Passed" /></Results><ResultSummary outcome="Completed"><Counters total="1" executed="1" passed="1" failed="0" /></ResultSummary></TestRun>""";
 
     private readonly TempFolder _folder = new();
 
@@ -28,8 +28,23 @@ public sealed class ResultFileTests : IDisposable
     [InlineData("NotExecuted", TestResultStatus.Skipped)]
     [InlineData("Timeout", TestResultStatus.Failed)]
     [InlineData("SomethingNew", TestResultStatus.Failed)]
+    [InlineData("PassedButRunAborted", TestResultStatus.Failed)]
+    [InlineData("Warning", TestResultStatus.Failed)]
     public void Only_a_known_result_is_not_a_failure(string outcome, TestResultStatus status) =>
         Assert.Equal(status, Assert.Single(ResultFile.Read(_folder.Write("r.trx", OneTest.Replace("\"Passed\"", $"\"{outcome}\""))).Tests).Status);
+
+    [Theory]
+    [InlineData("Completed", "2")]
+    [InlineData("Aborted", "1")]
+    [InlineData("Warning", "1")]
+    public async Task An_incomplete_summary_never_passes(string outcome, string total)
+    {
+        var project = new Project("t/T.csproj", new HashSet<string>(), [], true, false);
+        var file = OneTest.Replace("outcome=\"Completed\"", $"outcome=\"{outcome}\"")
+            .Replace("total=\"1\"", $"total=\"{total}\"");
+        var run = await new TestRunner(new AnswerGate(0, file)).RunAsync(_folder.Path, project, null, null, default);
+        Assert.Equal(ProjectRunStatus.RunnerFailed, run.Status);
+    }
 
     [Theory]
     [InlineData(0, "damaged", ProjectRunStatus.RunnerFailed)]

@@ -8,7 +8,7 @@ namespace GrayMoon.Impact.Core.Processes;
 public sealed class ProcessGate : IProcessGate
 {
     /// <summary>Output is data for a parser, so its limit is high and a longer output is marked as not complete.</summary>
-    internal const int MaxOutputCharacters = 256 * 1024 * 1024;
+    internal const int MaxOutputCharacters = 16 * 1024 * 1024;
 
     /// <summary>Error text is only for a diagnostic message.</summary>
     internal const int MaxErrorCharacters = 1024 * 1024;
@@ -41,7 +41,7 @@ public sealed class ProcessGate : IProcessGate
 
         using var process = Start(request);
         _started?.Invoke();
-        var output = new BoundedReader(process.Output, _maxOutput);
+        var output = new BoundedReader(process.Output, Math.Min(_maxOutput, request.OutputLimit ?? _maxOutput));
         var error = new BoundedReader(process.Error, MaxErrorCharacters);
         var input = WriteInputAsync(process, request.StandardInput);
 
@@ -185,7 +185,8 @@ public sealed class ProcessGate : IProcessGate
                 }
                 catch (Exception ex) when (ex is ObjectDisposedException or IOException or OperationCanceledException)
                 {
-                    // The gate stopped waiting and closed the pipe. The result was already marked as not complete.
+                    lock (_lock)
+                        _overLimit = true;
                     return;
                 }
 

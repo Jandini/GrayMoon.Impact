@@ -23,7 +23,12 @@ internal static class DotnetCommand
     };
 
     public static ProcessRequest Create(string root, TimeSpan? timeout, params IReadOnlyList<string> arguments) =>
-        new("dotnet", arguments, root) { Timeout = timeout, Environment = Variables };
+        new("dotnet", arguments, root)
+        {
+            Timeout = timeout,
+            Environment = Variables,
+            OutputLimit = arguments.FirstOrDefault() is "msbuild" ? 16 * 1024 * 1024 : 2 * 1024 * 1024,
+        };
 
     /// <summary>The last lines with text, because the SDK writes its error after its normal output.</summary>
     public static string LastLines(ProcessResult result, int count = 3)

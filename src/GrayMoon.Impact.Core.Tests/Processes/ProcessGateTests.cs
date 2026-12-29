@@ -82,6 +82,16 @@ public sealed class ProcessGateTests : IDisposable
     }
 
     [Fact]
+    public async Task An_operation_can_set_a_smaller_output_limit()
+    {
+        var result = await _gate.RunAsync(Shell("echo 0123456789") with { OutputLimit = 5 }, default);
+
+        Assert.Equal("01234", result.Output);
+        Assert.False(result.OutputComplete);
+        Assert.False(result.Succeeded);
+    }
+
+    [Fact]
     public async Task A_missing_program_is_a_missing_prerequisite()
     {
         var error = await Assert.ThrowsAsync<ImpactException>(

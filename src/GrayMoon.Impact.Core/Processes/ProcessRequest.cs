@@ -8,6 +8,9 @@ public sealed record ProcessRequest(string Program, IReadOnlyList<string> Argume
 
     public string? StandardInput { get; init; }
 
+    /// <summary>Optional operation-specific limit on retained standard output characters.</summary>
+    public int? OutputLimit { get; init; }
+
     /// <summary>Variables to set, or to remove when the value is null.</summary>
     public IReadOnlyDictionary<string, string?> Environment { get; init; } = new Dictionary<string, string?>();
 }
