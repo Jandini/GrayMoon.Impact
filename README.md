@@ -37,13 +37,23 @@ pwsh ./dev/Install.ps1
 gm-impact --version
 ```
 
-The script builds a uniquely versioned prerelease package under `artifacts/dev`,
-installs or updates the user-wide .NET tool from that package only, and verifies
-the installed executable. Run it again after editing the source, including
-uncommitted changes. It replaces any existing global GrayMoon.Impact installation
-and does not publish anything or change a tool manifest. The command
-`gm-impact` is available from any directory once the .NET global tools folder
-is on PATH. Remove it with `dotnet tool uninstall --global GrayMoon.Impact`.
+The script publishes a uniquely versioned, framework-dependent executable directly
+into `~/.graymoon/impact/dev`, verifies it, and registers its directory on the
+user PATH (Windows) or PowerShell profile (Linux/macOS). No NuGet tool package,
+local package source or tool manifest is required. Normal build dependency restore
+still uses the existing NuGet configuration. Run the script again after editing
+the source, including uncommitted changes. An existing published development
+build is replaced only after the new build has been verified.
+
+Run `./dev/Install.ps1` from an existing PowerShell 7 session to use the updated
+PATH immediately, or open a new terminal after `pwsh ./dev/Install.ps1`. On
+Linux/macOS, add `export PATH="$HOME/.graymoon/impact/dev:$PATH"` to your shell
+startup file if using bash or zsh rather than PowerShell. The development build
+is separate from any NuGet-installed release; its directory takes precedence in
+PATH where possible. If another executable shadows it, the installer warns you.
+To remove the development installation, delete `~/.graymoon/impact/dev` and remove
+its PATH entry or the marked PowerShell profile block. Official release packaging
+with `dev/Pack.ps1` is unchanged.
 
 ## Use
 
