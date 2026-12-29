@@ -17,6 +17,7 @@ jobs:
     permissions:
       actions: read
       contents: write
+      id-token: write # nuget.org gives a key for one hour to this workflow, so no key is stored.
     env:
       DOTNET_NOLOGO: 1
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
@@ -32,7 +33,7 @@ jobs:
           if ('${{ github.ref_type }}' -ne 'tag') { throw 'Start the release with a version tag as the ref, for example 0.1.0.' }
           git merge-base --is-ancestor HEAD origin/main
           if ($LASTEXITCODE -ne 0) { throw 'The tag is not on main.' }
-          if (-not (Test-Path LICENSE*)) { throw 'The repository has no license. The maintainer selects it before the first publication.' }
+          if (-not (Test-Path LICENSE*)) { throw 'The repository has no license.' }
           $runs = gh run list --workflow build.yml --commit '${{ github.sha }}' --status success --json databaseId | ConvertFrom-Json
           if (-not $runs) { throw 'The workflow Build has no successful run for this commit.' }
 
@@ -44,15 +45,22 @@ jobs:
         shell: pwsh
         run: ./dev/Pack.ps1
 
+      - name: Get a key for one hour from nuget.org
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
       - name: Publish
         shell: pwsh
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
-          if (-not $env:NUGET_API_KEY) { throw 'The repository has no secret NUGET_API_KEY.' }
+          if (-not $env:NUGET_API_KEY) { throw 'nuget.org gave no key. Examine the trusted publishing policy and the secret NUGET_USER.' }
           $package = Get-Item artifacts/*.nupkg
           $version = $package.BaseName -replace '^GrayMoon\.Impact\.', ''
           if ($version -ne '${{ github.ref_name }}'.TrimStart('v')) { throw "The version $version is not the version of the tag." }
           dotnet nuget push $package --source https://api.nuget.org/v3/index.json --api-key $env:NUGET_API_KEY
           if ($LASTEXITCODE -ne 0) { throw 'The publication failed.' }
-          gh release create '${{ github.ref_name }}' $package --verify-tag --title "gm-impact $version" --generate-notes
+          $preview = $version.Contains('-') ? @('--prerelease') : @()
+          gh release create '${{ github.ref_name }}' $package --verify-tag --title "gm-impact $version" --generate-notes @preview

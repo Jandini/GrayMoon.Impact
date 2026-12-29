@@ -149,6 +149,8 @@ jobs:
       - run: dotnet test
 ```
 
+The tool runs the selected test projects one after the other. When your workflow runs all test projects at the same time, the slowest project decides how long it takes. Then the tool saves waiting time only in a change that does not select that project.
+
 Always give `--base` in CI. Without it the tool compares with `HEAD` and finds no change in a clean checkout, so `run` stops with exit code 2.
 
 There is no proof that a saved CodeGraph index is correct on another computer or for another commit. Do not put `.codegraph` in a cache for `--level class`. A new index can take longer than the tests.
@@ -166,10 +168,17 @@ dotnet test GrayMoon.Impact.slnx
 
 The tests of the class level need CodeGraph 1.6.7 on the `PATH` or in the folder of the variable `GM_IMPACT_PROVIDER_PATH`. Without it they are skipped on your computer. In CI they fail.
 
-A person starts the workflow `Release` with a version tag on `main`. No other workflow publishes a package.
+A person starts the workflow `Release` with a version tag on `main`. No other workflow publishes a package. It uses [trusted publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing), so the repository holds no key of nuget.org. It needs:
+
+- A policy on nuget.org with the owner `Jandini`, the repository `GrayMoon.Impact` and the workflow file `release.yml`.
+- The repository secret `NUGET_USER` with the profile name of the owner of the policy, not the email address.
 
 ## Documents
 
 - [Architecture](docs/architecture.md)
 - [JSON output](docs/json-output.md)
 - [Evidence](docs/evidence/) and [decisions](docs/decisions/)
+
+## License
+
+[MIT](LICENSE)
