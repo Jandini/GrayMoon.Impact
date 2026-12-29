@@ -46,8 +46,9 @@ internal sealed class FineGrainedPlanner(IProcessGate gate)
         var cache = new SnapshotCache(analysis.Root);
         var git = await GitAdapter.OpenAsync(gate, analysis.Root, token).ConfigureAwait(false);
         var fingerprint = await git.ReadFingerprintAsync(changes, token).ConfigureAwait(false);
-        var temp = Directory.CreateTempSubdirectory("gm-impact-base-");
-        var baseline = Path.Combine(temp.FullName, "tree");
+        using var lease = BaselineLease.Acquire(analysis.Root);
+        var baseline = lease.Path;
+        var created = false;
         try
         {
             var added = await git.CreateBaselineAsync(baseline, changes.Comparison.Base, token).ConfigureAwait(false);
@@ -57,6 +58,7 @@ internal sealed class FineGrainedPlanner(IProcessGate gate)
                 return Finish();
             }
 
+            created = true;
             foreach (var project in analysis.Plan.Projects)
             {
                 token.ThrowIfCancellationRequested();
@@ -115,13 +117,12 @@ internal sealed class FineGrainedPlanner(IProcessGate gate)
             // switch the developer's branch. Do not delete Git metadata by hand.
             try
             {
-                if (Directory.Exists(baseline))
+                if (created && Directory.Exists(baseline))
                 {
                     var removed = await git.RemoveBaselineAsync(baseline, CancellationToken.None).ConfigureAwait(false);
                     if (!removed.Succeeded)
                         Warn("", "Temporary baseline checkout could not be removed: " + baseline);
                 }
-                if (!Directory.Exists(baseline)) temp.Delete(recursive: true);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
