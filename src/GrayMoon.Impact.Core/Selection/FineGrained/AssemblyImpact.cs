@@ -243,6 +243,11 @@ internal sealed class AssemblyImpact
                 var relative = RepoPath.FromFull(folder, path)!;
                 if (!relative.Contains('/') && projectFiles.Contains(relative)) continue;
                 if (Path.GetExtension(path).Equals(".pdb", StringComparison.OrdinalIgnoreCase)) continue;
+                // Microsoft.CodeCoverage.targets writes a deterministic source-root map containing
+                // absolute checkout paths. This is coverage-only metadata, not a runtime input of
+                // our ordinary VSTest invocation. Ignore only the exact generated file for this assembly.
+                if (relative.Equals(".msCoverageSourceRootsMapping_" + Path.GetFileNameWithoutExtension(testAssembly),
+                    StringComparison.Ordinal)) continue;
                 other.Add(relative, FileHash(path));
             }
 
