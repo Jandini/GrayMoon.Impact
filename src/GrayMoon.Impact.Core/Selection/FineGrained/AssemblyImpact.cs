@@ -40,7 +40,7 @@ internal sealed class AssemblyImpact
         return Convert.ToHexString(SHA256.HashData(stream));
     }
 
-    internal static Snapshot Read(string testAssembly, IReadOnlyList<string> paths, CancellationToken token)
+    internal static Snapshot Read(string testAssembly, IReadOnlyList<string> paths, CancellationToken token, string? root = null)
     {
         var folder = Path.GetDirectoryName(testAssembly)!;
         using var resolver = new DefaultAssemblyResolver();
@@ -235,7 +235,7 @@ internal sealed class AssemblyImpact
 
             // Files are keyed by relative path, not basename. External dependencies and copied
             // behavioral resources must agree between baseline and current build.
-            var projectFiles = paths.Select(Path.GetFileName).ToHashSet(RepoPath.Comparer);
+            var projectFiles = paths.Select(path => Path.GetFileName(path)).ToHashSet(RepoPath.Comparer);
             var other = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var path in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
             {
@@ -246,9 +246,8 @@ internal sealed class AssemblyImpact
                 // Microsoft.CodeCoverage.targets writes a deterministic source-root map containing
                 // absolute checkout paths. This is coverage-only metadata, not a runtime input of
                 // our ordinary VSTest invocation. Ignore only the exact generated file for this assembly.
-                if (relative.Equals(".msCoverageSourceRootsMapping_" + Path.GetFileNameWithoutExtension(testAssembly),
-                    StringComparison.Ordinal)) continue;
-                other.Add(relative, FileHash(path));
+                if (OutputContent.IsCoverageMap(relative, Path.GetFileNameWithoutExtension(testAssembly))) continue;
+                other.Add(relative, root is null ? FileHash(path) : OutputContent.Hash(path, relative, root, projectFiles));
             }
 
             return new Snapshot(bodies, shapes, reverse, tests, uncertain, other) { ResourceReaders = resourceReaders };

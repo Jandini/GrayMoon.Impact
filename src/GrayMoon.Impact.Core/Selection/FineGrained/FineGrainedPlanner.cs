@@ -72,8 +72,8 @@ internal sealed class FineGrainedPlanner(IProcessGate gate)
                     if (before.Framework != after.Framework)
                         throw new InvalidDataException("Baseline and current target frameworks differ.");
 
-                    var oldGraph = cache.Read(before.TestAssembly, before.Assemblies, token, out var baselineHit);
-                    var newGraph = cache.Read(after.TestAssembly, after.Assemblies, token, out var currentHit);
+                    var oldGraph = cache.Read(before.TestAssembly, before.Assemblies, token, out var baselineHit, baseline);
+                    var newGraph = cache.Read(after.TestAssembly, after.Assemblies, token, out var currentHit, analysis.Root);
                     if (AssemblyImpact.Incompatibility(oldGraph, newGraph) is { } difference)
                         throw new InvalidDataException(difference);
                     var selected = AssemblyImpact.Compare(oldGraph, newGraph, resourceChange);

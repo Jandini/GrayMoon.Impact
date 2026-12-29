@@ -41,18 +41,19 @@ internal sealed class SnapshotCache(string root, string? directory = null)
     }
 
     internal AssemblyImpact.Snapshot Read(string testAssembly, IReadOnlyList<string> assemblies,
-        CancellationToken token, out bool hit)
+        CancellationToken token, out bool hit, string? checkoutRoot = null)
     {
-        var key = Key(testAssembly, assemblies, token);
+        var artifactKey = Key(testAssembly, assemblies, token);
+        var key = Digest(artifactKey + "|" + checkoutRoot);
         var cached = TryRead(key);
-        if (cached is not null && key == Key(testAssembly, assemblies, token))
+        if (cached is not null && artifactKey == Key(testAssembly, assemblies, token))
         {
             hit = true;
             return cached;
         }
         hit = false;
-        var snapshot = AssemblyImpact.Read(testAssembly, assemblies, token);
-        if (key != Key(testAssembly, assemblies, token))
+        var snapshot = AssemblyImpact.Read(testAssembly, assemblies, token, checkoutRoot);
+        if (artifactKey != Key(testAssembly, assemblies, token))
             throw new InvalidDataException("Build outputs changed during graph analysis.");
         TryWrite(key, snapshot);
         return snapshot;
