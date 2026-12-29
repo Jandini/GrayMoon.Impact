@@ -28,6 +28,23 @@ dotnet new tool-manifest
 dotnet tool install GrayMoon.Impact --prerelease --source <folder of the package>
 ```
 
+### Install the current checkout for development
+
+From the repository, with PowerShell 7.3 or later and .NET 10:
+
+```powershell
+pwsh ./dev/Install.ps1
+gm-impact --version
+```
+
+The script builds a uniquely versioned prerelease package under `artifacts/dev`,
+installs or updates the user-wide .NET tool from that package only, and verifies
+the installed executable. Run it again after editing the source, including
+uncommitted changes. It replaces any existing global GrayMoon.Impact installation
+and does not publish anything or change a tool manifest. The command
+`gm-impact` is available from any directory once the .NET global tools folder
+is on PATH. Remove it with `dotnet tool uninstall --global GrayMoon.Impact`.
+
 ## Use
 
 ```
