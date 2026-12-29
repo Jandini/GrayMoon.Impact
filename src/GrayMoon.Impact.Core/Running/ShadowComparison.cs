@@ -20,7 +20,8 @@ public static class ShadowComparison
     public static bool Contains(TestPlan plan, ProjectRun run) => plan.Projects.Any(project => project.Path == run.Path);
 
     public static ShadowVerdict Compare(TestPlan plan, ProjectRun run, TestResult failedTest) =>
-        failedTest.ClassName is null ? ShadowVerdict.Unknown
-        : Contains(plan, run) && (plan.ClassesOf(run.Path) is not { } classes || classes.Contains(failedTest.ClassName)) ? ShadowVerdict.Included
-        : ShadowVerdict.Missed;
+        !Contains(plan, run) ? ShadowVerdict.Missed
+        : plan.ClassesOf(run.Path) is not { } classes ? ShadowVerdict.Included
+        : failedTest.ClassName is null ? ShadowVerdict.Unknown
+        : classes.Contains(failedTest.ClassName) ? ShadowVerdict.Included : ShadowVerdict.Missed;
 }

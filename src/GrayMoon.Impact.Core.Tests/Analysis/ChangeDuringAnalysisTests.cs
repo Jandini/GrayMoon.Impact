@@ -27,16 +27,14 @@ public sealed class ChangeDuringAnalysisTests : IDisposable
     }
 
     [Fact]
-    public async Task Files_that_do_not_stay_the_same_select_the_full_suite()
+    public async Task Files_that_do_not_stay_the_same_fail_analysis()
     {
         _fixture.Git.Write("app/App.cs", "// 0");
         var gate = new WatchedGate(read => _fixture.Git.Write("app/App.cs", $"// {read}"));
 
-        var result = await _fixture.AnalyzeAsync(gate);
+        var error = await Assert.ThrowsAsync<ImpactException>(() => _fixture.AnalyzeAsync(gate));
 
-        Assert.True(result.Plan.IsFullSuite);
-        Assert.Equal([new SelectionReason(ReasonCodes.FilesChanged, null)], result.Plan.FullSuiteReasons);
-        Assert.Equal("app.tests core.tests link.tests", AnalysisFixture.Names(result));
+        Assert.Equal(ImpactExitCode.Analysis, error.ExitCode);
         // Two analyses of six projects.
         Assert.Equal(12, gate.ProjectReads);
     }

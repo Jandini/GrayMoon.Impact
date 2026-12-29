@@ -80,6 +80,15 @@ public sealed class ImpactPipelineShadowTests : ImpactPipelineTests
     }
 
     [Fact]
+    public async Task A_shadow_run_starts_the_full_suite_when_the_diff_is_empty()
+    {
+        var report = await ExecuteAsync(ImpactMode.Shadow, from: "HEAD", ci: true);
+
+        Assert.Empty(report.Analysis!.Plan.Projects);
+        Assert.Equal((ImpactOutcome.Passed, 3), (report.Outcome, report.Runs!.Count));
+    }
+
+    [Fact]
     public async Task A_shadow_run_starts_the_full_suite_also_when_the_plan_is_empty()
     {
         Fixture.Git.Write("README.md", "new");

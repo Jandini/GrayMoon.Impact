@@ -50,6 +50,10 @@ public sealed class ProjectSelector
             return FullSuite(file, ReasonCodes.ProjectDeleted);
         if (IsCentral(file.Path))
             return FullSuite(file, ReasonCodes.CentralFile);
+        // A deleted file may have been the sole linked item in another project. Current
+        // evaluated items cannot prove historical ownership, even for Markdown resources.
+        if (file.Kind == ChangeKind.Deleted)
+            return FullSuite(file, ReasonCodes.HistoricalOwnershipUnknown);
 
         var folder = NearestFolder(file.Path, IsTargetFolder);
         var owners = FindOwners(file, folder, baseFolders);

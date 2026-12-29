@@ -29,14 +29,15 @@ public sealed class ImpactPipeline(IProcessGate gate, IProgressObserver? observe
         try
         {
             observer?.AnalysisStarted();
-            analysis = await new ImpactAnalyzer(gate).AnalyzeAsync(request.Analysis, cancellationToken).ConfigureAwait(false);
+            analysis = await new ImpactAnalyzer(gate).AnalyzeAsync(request.Analysis with { RequireInventory = request.Mode == ImpactMode.Shadow }, cancellationToken).ConfigureAwait(false);
             analysisTime = clock.Elapsed;
 
             if (analysis.Changes is { Files.Count: 0 })
             {
                 if (request is { IsCi: true, Mode: not ImpactMode.Analyze, Analysis.Comparison.Base: null })
                     throw new ImpactException(ImpactExitCode.CommandLine, "The working tree has no change. In CI, 'run' needs --base or --all.");
-                return Report(ImpactOutcome.NoChange, ImpactExitCode.Success);
+                if (request.Mode != ImpactMode.Shadow)
+                    return Report(ImpactOutcome.NoChange, ImpactExitCode.Success);
             }
 
             // A shadow run without a planned project is important: each failed test is then a missed test.

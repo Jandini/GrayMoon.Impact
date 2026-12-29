@@ -105,36 +105,18 @@ public sealed class ProjectSelectorTests
     }
 
     [Theory]
-    // Lib owned the file, and App has a different linked file from the folder of Lib.
-    [InlineData("src/Lib/Gone.cs", "src/App/App.csproj src/Lib/Lib.csproj")]
-    [InlineData("src/App/Gone.cs", "src/App/App.csproj")]
-    public void A_deleted_file_has_the_project_of_its_folder_and_projects_with_links_into_it(string path, string owners)
+    [InlineData("src/Lib/Gone.cs")]
+    [InlineData("src/App/Gone.cs")]
+    [InlineData("old/Gone.cs")]
+    [InlineData("shared/Gone.cs")]
+    [InlineData("src/App/Part/Gone.cs")]
+    public void Deleted_files_require_historical_ownership_or_the_full_suite(string path)
     {
         var plan = Select(new ChangedFile(path, ChangeKind.Deleted));
 
-        Assert.Equal(owners, string.Join(' ', Assert.Single(plan.Files).Owners));
-    }
-
-    [Theory]
-    // No project remains in the folder "old", and no project folder contains "shared".
-    [InlineData("old/Gone.cs")]
-    [InlineData("shared/Gone.cs")]
-    public void A_deleted_file_without_an_owner_selects_the_full_suite(string path) =>
-        Assert.Equal([new SelectionReason(ReasonCodes.NoOwner, path)], Select(new ChangedFile(path, ChangeKind.Deleted)).FullSuiteReasons);
-
-    [Fact]
-    public void A_deleted_file_also_has_the_project_that_contained_it_in_the_base()
-    {
-        // "src/App/Part" is a new project in the target, so the nearest folder is different in the base.
-        var graph = Graph with { Projects = [.. Graph.Projects, Create("src/App/Part/Part.csproj", [])] };
-
-        var plan = new ProjectSelector(graph).Select(new ChangeSet(
-            new Comparison("b", "h", true, false),
-            [new ChangedFile("src/App/Part/Gone.cs", ChangeKind.Deleted)],
-            BaseProjects));
-
-        Assert.Equal(["src/App/App.csproj", "src/App/Part/Part.csproj"], Assert.Single(plan.Files).Owners);
-        Assert.Equal("App.Tests", Names(plan));
+        Assert.True(plan.IsFullSuite);
+        Assert.Equal("App.Tests Lib.Tests", Names(plan));
+        Assert.Equal([new SelectionReason(ReasonCodes.HistoricalOwnershipUnknown, path)], plan.FullSuiteReasons);
     }
 
     [Fact]

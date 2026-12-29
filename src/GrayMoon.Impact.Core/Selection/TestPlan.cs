@@ -11,6 +11,7 @@ public static class ReasonCodes
     public const string NoOwner = "no-owner";
     public const string SubmoduleChanged = "submodule-changed";
     public const string ProjectDeleted = "project-deleted";
+    public const string HistoricalOwnershipUnknown = "historical-ownership-unknown";
     public const string OwnerOutsideScope = "owner-outside-scope";
 
     // Why the class level keeps a whole project.

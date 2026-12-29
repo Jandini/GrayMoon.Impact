@@ -13,6 +13,9 @@ public sealed record AnalysisRequest(string Folder)
     /// <summary>Selects the full suite without a comparison.</summary>
     public bool All { get; init; }
 
+    /// <summary>Read the project inventory even for an empty comparison, for shadow execution.</summary>
+    public bool RequireInventory { get; init; }
+
     /// <summary>The full path of a solution file that limits the project scope.</summary>
     public string? Solution { get; init; }
 
@@ -69,7 +72,7 @@ public sealed class ImpactAnalyzer(IProcessGate gate)
         for (var analysis = 1; ; analysis++)
         {
             var before = await ReadStateAsync(git, request.Comparison, cancellationToken).ConfigureAwait(false);
-            if (before.Changes.Files.Count == 0)
+            if (before.Changes.Files.Count == 0 && !request.RequireInventory)
                 return new AnalysisResult(git.Root, before.Changes, null, new TestPlan(false, [], [], []), []);
 
             var graph = await ReadProjectsAsync(git, request, cancellationToken).ConfigureAwait(false);
@@ -87,14 +90,7 @@ public sealed class ImpactAnalyzer(IProcessGate gate)
                 return Create(git.Root, before.Changes, graph, plan);
 
             if (analysis == MaxAnalyses)
-            {
-                // The files do not stay the same long enough for a selection that is correct for all of them.
-                var latest = selector.Select(after.Changes);
-                var all = selector.SelectAll([new SelectionReason(ReasonCodes.FilesChanged, null), .. latest.FullSuiteReasons], latest.Files);
-                if (request.ClassLevel)
-                    all = all with { Classes = await classes.SelectAsync(all, false, cancellationToken).ConfigureAwait(false) with { IndexUpdated = indexUpdated } };
-                return Create(git.Root, after.Changes, graph, all);
-            }
+                throw new ImpactException(ImpactExitCode.Analysis, "Repository inputs changed during analysis. No stable test plan could be established.");
         }
     }
 
