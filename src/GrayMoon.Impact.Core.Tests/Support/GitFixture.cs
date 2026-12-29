@@ -14,12 +14,15 @@ public sealed class GitFixture : IDisposable
         Root = Path.Combine(_folder.Path, "repo");
         Directory.CreateDirectory(Root);
         Git("init", "-q", "-b", "main");
+
+        // The temporary folder of macOS is a link. The tool always works with the root that Git gives.
+        Root = Path.GetFullPath(Git("rev-parse", "--show-toplevel").TrimEnd('\r', '\n'));
     }
 
     public string Root { get; }
 
     /// <summary>The folder around the repository, for a second working tree or a different repository.</summary>
-    public string Outside => _folder.Path;
+    public string Outside => Path.GetDirectoryName(Root)!;
 
     public void Write(string path, string content)
     {

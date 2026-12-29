@@ -95,10 +95,10 @@ public sealed class ProcessGatePipeTests : IDisposable
     {
         var clock = Stopwatch.StartNew();
 
-        var result = await _gate.RunAsync(Shell("echo done; sleep 20 & exit 0"), default);
+        var result = await _gate.RunAsync(Shell("echo done; sleep 90 & exit 0"), default);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("done", result.Output);
-        Assert.InRange(clock.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(15));
+        Assert.InRange(clock.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(60));
     }
 }

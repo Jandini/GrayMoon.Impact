@@ -18,6 +18,21 @@ public sealed class TempFolder : IDisposable
         return path;
     }
 
+    /// <summary>Creates a second path to a folder. A junction of Windows needs no special permission.</summary>
+    public static void Link(string link, string target)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return;
+        }
+
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", ["/c", "mklink", "/J", link, target]) { CreateNoWindow = true, RedirectStandardOutput = true })!;
+        process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        Assert.Equal(0, process.ExitCode);
+    }
+
     public void Dispose()
     {
         // Git makes its object files read-only, and a scanner can hold a file for a moment.

@@ -1,3 +1,5 @@
+using GrayMoon.Impact.Core.Analysis;
+using GrayMoon.Impact.Core.Processes;
 using GrayMoon.Impact.Core.Selection;
 using GrayMoon.Impact.Core.Tests.Support;
 
@@ -47,6 +49,32 @@ public sealed class ImpactAnalyzerTests : IDisposable
         Assert.Equal([new SelectionReason(ReasonCodes.OwnerOutsideScope, "app/App.cs")], result.Plan.FullSuiteReasons);
         Assert.Equal("core.tests", AnalysisFixture.Names(result));
         Assert.Equal(4, result.Projects!.OtherProjectFiles.Count);
+    }
+
+    [Theory]
+    [InlineData("Core.slnx")]
+    [InlineData("solutions/Core.slnx")]
+    public async Task A_solution_in_a_linked_folder_has_the_same_projects(string solution)
+    {
+        var up = solution.Contains('/') ? "../" : "";
+        _fixture.Git.Write(solution, $"""<Solution><Project Path="{up}core.tests/core.tests.csproj" /></Solution>""");
+        _fixture.Git.Commit();
+        _fixture.Git.Write("core/Number.cs", "public static class Number { public static int One => 2; }");
+        var link = Path.Combine(_fixture.Git.Outside, "link");
+        TempFolder.Link(link, _fixture.Git.Root);
+
+        try
+        {
+            var result = await new ImpactAnalyzer(new ProcessGate()).AnalyzeAsync(new AnalysisRequest(link) { Solution = Path.Combine(link, solution) }, default);
+
+            Assert.Equal("core.tests", AnalysisFixture.Names(result));
+            Assert.Equal(solution, result.Solution);
+            Assert.DoesNotContain(result.Warnings, warning => warning.Code == WarningCodes.ReferenceOutsideRepository);
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
     }
 
     [Fact]

@@ -36,7 +36,11 @@ public sealed record AnalysisResult(
     ChangeSet? Changes,
     ProjectGraph? Projects,
     TestPlan Plan,
-    IReadOnlyList<ImpactWarning> Warnings);
+    IReadOnlyList<ImpactWarning> Warnings)
+{
+    /// <summary>The solution file that limits the project scope: relative to the root, or its full path when it is outside.</summary>
+    public string? Solution { get; init; }
+}
 
 /// <summary>The part of the pipeline from the change to the plan. It starts no test.</summary>
 public sealed class ImpactAnalyzer(IProcessGate gate)
@@ -46,6 +50,15 @@ public sealed class ImpactAnalyzer(IProcessGate gate)
     public async Task<AnalysisResult> AnalyzeAsync(AnalysisRequest request, CancellationToken cancellationToken)
     {
         var git = await GitAdapter.OpenAsync(gate, request.Folder, cancellationToken).ConfigureAwait(false);
+        if (request.Solution is not null)
+            request = request with { Solution = await git.ResolveFileAsync(request.Solution, cancellationToken).ConfigureAwait(false) };
+
+        var result = await AnalyzeAsync(git, request, cancellationToken).ConfigureAwait(false);
+        return result with { Solution = request.Solution is null ? null : RepoPath.FromFull(git.Root, request.Solution) ?? request.Solution };
+    }
+
+    private async Task<AnalysisResult> AnalyzeAsync(GitAdapter git, AnalysisRequest request, CancellationToken cancellationToken)
+    {
         if (request.All)
         {
             var graph = await ReadProjectsAsync(git, request, cancellationToken).ConfigureAwait(false);

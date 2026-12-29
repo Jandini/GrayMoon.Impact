@@ -193,7 +193,7 @@ public sealed class ClassAnalyzerTests(ClassFixture fixture) : IClassFixture<Cla
         async Task Check(string code, Func<string, string, string> change)
         {
             var plan = await fixture.SelectAsync(new AnswerGate(change), new ChangedFile("core/Leaf.cs", ChangeKind.Modified));
-            Assert.StartsWith($"core.tests: whole {code}", ProviderFixture.Text(plan));
+            Assert.True(ProviderFixture.Text(plan).StartsWith($"core.tests: whole {code}", StringComparison.Ordinal), $"{code}: {ProviderFixture.Text(plan)} {plan.ProviderMessage}");
             Assert.NotNull(plan.ProviderMessage);
         }
 

@@ -30,7 +30,7 @@ internal static class ReportDocumentFactory
                 : null,
             ProjectScope = analysis?.Projects is { } graph
                 ? new ScopeDocument(
-                    report.Request.Analysis.Solution is { } solution ? Clean(RepoPath.FromFull(analysis.Root, solution) ?? solution) : null,
+                    analysis.Solution is { } solution ? Clean(solution) : null,
                     graph.Projects.Count,
                     graph.Projects.Count(project => project.IsTestProject),
                     graph.OtherProjectFiles.Count)

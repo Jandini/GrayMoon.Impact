@@ -38,6 +38,27 @@ public sealed class DoctorTests : IDisposable
     }
 
     [Fact]
+    public async Task Finds_the_projects_of_a_solution_in_a_linked_folder()
+    {
+        _git.Write("t/T.csproj", Library(XunitOnVsTest));
+        _git.Write("All.slnx", """<Solution><Project Path="t/T.csproj" /></Solution>""");
+        var link = Path.Combine(_git.Outside, "link");
+        TempFolder.Link(link, _git.Root);
+
+        try
+        {
+            var (exitCode, output, _) = await new CliFixture(link).RunAsync(["doctor", "--solution", Path.Combine(link, "All.slnx")]);
+
+            Assert.Equal(0, exitCode);
+            Assert.Contains("1 projects with 1 test projects.", output);
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
+    }
+
+    [Fact]
     public async Task Warns_about_a_test_project_that_the_tool_cannot_start()
     {
         _git.Write("global.json", """{ "test": { "runner": "Microsoft.Testing.Platform" } }""");

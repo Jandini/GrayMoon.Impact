@@ -61,6 +61,23 @@ public sealed class GitAdapter
         return new GitAdapter(gate, Path.GetFullPath(root));
     }
 
+    /// <summary>
+    /// Gives the path of a file below <see cref="Root"/>, also when the person reached its folder through a link.
+    /// A file outside this working tree keeps its path.
+    /// </summary>
+    public async Task<string> ResolveFileAsync(string fullPath, CancellationToken cancellationToken)
+    {
+        var folder = Path.GetDirectoryName(fullPath);
+        if (!Directory.Exists(folder))
+            return fullPath;
+
+        var result = await RunAsync(_gate, folder, ["rev-parse", "--show-toplevel", "--show-prefix"], cancellationToken).ConfigureAwait(false);
+        var lines = result.Output.ReplaceLineEndings("\n").Split('\n');
+        return result.Succeeded && lines.Length >= 2 && RepoPath.Comparer.Equals(Path.GetFullPath(lines[0]), Root)
+            ? RepoPath.ToFull(Root, lines[1] + Path.GetFileName(fullPath))
+            : fullPath;
+    }
+
     public async Task<ChangeSet> ReadChangeSetAsync(ComparisonRequest request, CancellationToken cancellationToken)
     {
         if (request.Base is null && (request.Head is not null || request.MergeBase))

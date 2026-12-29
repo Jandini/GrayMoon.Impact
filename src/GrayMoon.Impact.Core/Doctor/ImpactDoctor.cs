@@ -70,8 +70,9 @@ public sealed class ImpactDoctor(IProcessGate gate, string? searchPath)
     private async Task ExamineProjectsAsync(GitAdapter git, DoctorRequest request, CancellationToken cancellationToken)
     {
         var files = await git.ReadProjectFilesAsync(cancellationToken).ConfigureAwait(false);
+        var solution = request.Solution is null ? null : await git.ResolveFileAsync(request.Solution, cancellationToken).ConfigureAwait(false);
         var graph = await new ProjectReader(gate).ReadAsync(
-            new ProjectReadRequest(git.Root, files) { Solution = request.Solution, Configuration = request.Configuration },
+            new ProjectReadRequest(git.Root, files) { Solution = solution, Configuration = request.Configuration },
             cancellationToken).ConfigureAwait(false);
 
         var tests = graph.Projects.Where(project => project.IsTestProject).ToList();

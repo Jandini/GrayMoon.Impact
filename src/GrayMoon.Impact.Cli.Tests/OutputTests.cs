@@ -26,10 +26,10 @@ public sealed partial class OutputTests
         var changes = new ChangeSet(new Comparison("base1", "head1", TargetIsWorkingTree: true, UsesMergeBase: true), [file], []);
         var plan = new TestPlan(true, [new(ReasonCodes.NoOwner, file.Path)], [test, other], [new(file, FileEffect.FullSuite, [], [], ReasonCodes.NoOwner)]);
         return new ImpactReport(
-            new ImpactRequest(ImpactMode.Run, new AnalysisRequest("/repo") { Solution = Path.GetFullPath("/repo/All.slnx") }),
+            new ImpactRequest(ImpactMode.Run, new AnalysisRequest("/repo")),
             ImpactOutcome.BuildOrRunnerFailed,
             ImpactExitCode.BuildOrRunner,
-            new AnalysisResult(Path.GetFullPath("/repo"), changes, new ProjectGraph([test, other], ["o/O.csproj"], []), plan, [new(WarningCodes.ReferenceNotFound, "t/T.csproj", "gone")]),
+            new AnalysisResult(Path.GetFullPath("/repo"), changes, new ProjectGraph([test, other], ["o/O.csproj"], []), plan, [new(WarningCodes.ReferenceNotFound, "t/T.csproj", "gone")]) { Solution = "All.slnx" },
             [
                 new ProjectRun("t/T.csproj", ProjectRunStatus.TestsFailed, 1, new TestCounts(3, 1, 1, 1), [new("N.T.F", "N.T", TestResultStatus.Failed, $"line 1{Escape}\r\nline 2")], null, TimeSpan.FromSeconds(1.25), "text of dotnet"),
                 new ProjectRun("u/U.csproj", ProjectRunStatus.BuildFailed, 1, null, [], "error CS0029: no", TimeSpan.FromSeconds(2), ""),
