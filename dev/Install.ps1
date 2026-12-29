@@ -1,12 +1,12 @@
 #requires -Version 7.3
 <#
 .SYNOPSIS
-Builds and installs the current checkout as a user-wide .NET development tool.
+Publishes the current checkout and installs gm-impact on the user's PATH.
 
 .DESCRIPTION
-Replaces the existing global GrayMoon.Impact installation, if any. Each build
-has a unique prerelease version, so uncommitted edits and repeated installs do
-not accidentally reuse an older cached package. Nothing is published.
+Installs a framework-dependent executable directly, without creating a NuGet
+package or changing NuGet sources. Requires the .NET 10 SDK. Re-running this
+script replaces the development build, including uncommitted source changes.
 #>
 [CmdletBinding()]
 param(
@@ -16,60 +16,100 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-$root = Split-Path $PSScriptRoot -Parent
-$version = "0.0.0-dev.t$([DateTime]::UtcNow.ToString('yyyyMMddHHmmss')).g$([guid]::NewGuid().ToString('N'))"
-$output = Join-Path $root "artifacts/dev/$version"
-$packageId = 'GrayMoon.Impact'
 
+$root = Split-Path $PSScriptRoot -Parent
+$parent = Join-Path $HOME '.graymoon/impact'
+$destination = Join-Path $parent 'dev'
+$token = [guid]::NewGuid().ToString('N')
+$version = "0.0.0-dev.t$([DateTime]::UtcNow.ToString('yyyyMMddHHmmss')).g$token"
+$staging = Join-Path $parent "staging-$token"
+$backup = Join-Path $parent "backup-$token"
+$executable = if ($IsWindows) { 'gm-impact.exe' } else { 'gm-impact' }
+$separator = [IO.Path]::PathSeparator
+$comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+
+function Add-FirstPathEntry([string] $CurrentPath, [string] $Directory) {
+    $entries = @($CurrentPath -split [regex]::Escape([string] $separator) |
+        Where-Object { $_ -and -not [string]::Equals($_.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar), $Directory, $comparison) })
+    return (@($Directory) + $entries) -join $separator
+}
+
+New-Item -ItemType Directory -Path $parent -Force | Out-Null
 Push-Location $root
 try {
-    New-Item -ItemType Directory -Path $output -Force | Out-Null
-    dotnet pack src/GrayMoon.Impact.Cli/GrayMoon.Impact.Cli.csproj --configuration $Configuration --output $output "-p:Version=$version" --nologo | Out-Host
+    dotnet publish src/GrayMoon.Impact.Cli/GrayMoon.Impact.Cli.csproj --configuration $Configuration --output $staging --self-contained false '-p:PackAsTool=false' '-p:UseAppHost=true' "-p:Version=$version" --nologo | Out-Host
 
-    $package = Join-Path $output "$packageId.$version.nupkg"
-    if (-not (Test-Path -LiteralPath $package -PathType Leaf)) {
-        throw "The build did not create $package."
+    $candidate = Join-Path $staging $executable
+    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+        throw "Publish did not produce $candidate."
+    }
+    $actual = & $candidate --version
+    if ($actual -ne $version) {
+        throw "The published executable reports '$actual', expected '$version'."
     }
 
-    # Installation must only use this local package source, even after the
-    # package ID exists on nuget.org. Normal build restore uses the repo config.
-    $config = Join-Path $output 'NuGet.Config'
-    $source = [System.Security.SecurityElement]::Escape($output)
-    @"
-<configuration>
-  <packageSources>
-    <clear />
-    <add key="LocalDevelopment" value="$source" />
-  </packageSources>
-</configuration>
-"@ | Set-Content -LiteralPath $config -Encoding utf8
+    # Preserve the existing installation until a new executable has been verified.
+    if (Test-Path -LiteralPath $destination) {
+        Move-Item -LiteralPath $destination -Destination $backup
+    }
+    try {
+        Move-Item -LiteralPath $staging -Destination $destination
+        $installed = Join-Path $destination $executable
+        if ((& $installed --version) -ne $version) {
+            throw "The installed executable did not report $version."
+        }
+    }
+    catch {
+        if (Test-Path -LiteralPath $destination) {
+            Remove-Item -LiteralPath $destination -Recurse -Force
+        }
+        if (Test-Path -LiteralPath $backup) {
+            Move-Item -LiteralPath $backup -Destination $destination
+        }
+        throw
+    }
+    if (Test-Path -LiteralPath $backup) {
+        Remove-Item -LiteralPath $backup -Recurse -Force
+    }
 
-    $installed = dotnet tool list --global $packageId
-    if ($installed -match '^\s*GrayMoon\.Impact\s+') {
-        dotnet tool update $packageId --global --version $version --allow-downgrade --configfile $config --no-cache | Out-Host
+    if ($IsWindows) {
+        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+        $newPath = Add-FirstPathEntry $userPath $destination
+        if ($newPath -cne $userPath) {
+            [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
+        }
     }
     else {
-        dotnet tool install $packageId --global --version $version --configfile $config --no-cache | Out-Host
+        # Persist for PowerShell on Unix. Other shells have their own startup files.
+        $profilePath = $PROFILE.CurrentUserAllHosts
+        $marker = '# GrayMoon.Impact development PATH'
+        if (-not (Test-Path -LiteralPath $profilePath) -or
+            -not (Select-String -LiteralPath $profilePath -SimpleMatch $marker -Quiet)) {
+            New-Item -ItemType Directory -Path (Split-Path $profilePath -Parent) -Force | Out-Null
+            @'
+
+# GrayMoon.Impact development PATH
+$gmImpactDevPath = Join-Path $HOME '.graymoon/impact/dev'
+if (Test-Path -LiteralPath $gmImpactDevPath -PathType Container) {
+    $env:PATH = (@($gmImpactDevPath) + @($env:PATH -split ':' | Where-Object { $_ -and $_ -cne $gmImpactDevPath })) -join ':'
+}
+'@ | Add-Content -LiteralPath $profilePath -Encoding utf8
+        }
+        Write-Host "For bash/zsh, add to your shell startup file: export PATH=`"`$HOME/.graymoon/impact/dev:`$PATH`""
     }
 
-    $cliHome = if ($env:DOTNET_CLI_HOME) { $env:DOTNET_CLI_HOME } else { $HOME }
-    $tools = Join-Path $cliHome '.dotnet/tools'
-    $shim = Join-Path $tools $(if ($IsWindows) { 'gm-impact.exe' } else { 'gm-impact' })
-    $actual = & $shim --version
-    if ($actual -ne $version) {
-        throw "The installed command reports '$actual', expected '$version'."
-    }
-
+    $env:PATH = Add-FirstPathEntry $env:PATH $destination
     $resolved = Get-Command gm-impact -ErrorAction SilentlyContinue
     if (-not $resolved -or $resolved.CommandType -ne 'Application' -or
-        -not [string]::Equals([IO.Path]::GetFullPath($resolved.Source), [IO.Path]::GetFullPath($shim),
-            $(if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }))) {
-        Write-Warning "Ensure '$tools' is in your PATH and that another gm-impact command does not shadow it."
-        Write-Host "Verified executable: $shim"
+        -not [string]::Equals([IO.Path]::GetFullPath($resolved.Source), $installed, $comparison)) {
+        Write-Warning "Another gm-impact command shadows the development installation. Verified executable: $installed"
     }
-
-    Write-Host "Installed $packageId $version globally. Run gm-impact --help from any repository."
+    Write-Host "Installed gm-impact $version at $destination."
+    Write-Host 'If launched in a child pwsh process, open a new terminal before running gm-impact.'
 }
 finally {
+    if (Test-Path -LiteralPath $staging) {
+        Remove-Item -LiteralPath $staging -Recurse -Force
+    }
     Pop-Location
 }
