@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GrayMoon.Impact.Core.Tests" />
+    <InternalsVisibleTo Include="GrayMoon.Impact.Cli.Tests" />
+  </ItemGroup>
+
+</Project>
