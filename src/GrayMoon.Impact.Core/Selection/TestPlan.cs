@@ -54,4 +54,7 @@ public sealed record TestPlan(
     bool IsFullSuite,
     IReadOnlyList<SelectionReason> FullSuiteReasons,
     IReadOnlyList<Project> Projects,
-    IReadOnlyList<FileDecision> Files);
+    IReadOnlyList<FileDecision> Files)
+{
+    public IReadOnlyDictionary<string, MethodSelection> MethodSelections { get; init; } = new Dictionary<string, MethodSelection>(RepoPath.Comparer);
+}

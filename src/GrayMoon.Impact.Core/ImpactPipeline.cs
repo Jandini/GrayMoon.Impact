@@ -2,6 +2,8 @@ using System.Diagnostics;
 using GrayMoon.Impact.Core.Analysis;
 using GrayMoon.Impact.Core.Processes;
 using GrayMoon.Impact.Core.Running;
+using GrayMoon.Impact.Core.Selection.FineGrained;
+using GrayMoon.Impact.Core.Git;
 
 namespace GrayMoon.Impact.Core;
 
@@ -30,6 +32,8 @@ public sealed class ImpactPipeline(IProcessGate gate, IProgressObserver? observe
         {
             observer?.AnalysisStarted();
             analysis = await new ImpactAnalyzer(gate).AnalyzeAsync(request.Analysis with { RequireInventory = request.Mode == ImpactMode.Shadow }, cancellationToken).ConfigureAwait(false);
+            if (request.ExperimentalTestSelection && request.Mode is ImpactMode.Run or ImpactMode.Shadow && !request.Analysis.All)
+                analysis = await new FineGrainedPlanner(gate).RefineAsync(analysis, request.Analysis, cancellationToken).ConfigureAwait(false);
             analysisTime = clock.Elapsed;
 
             if (analysis.Changes is { Files.Count: 0 })
@@ -55,12 +59,34 @@ public sealed class ImpactPipeline(IProcessGate gate, IProgressObserver? observe
             if (request.Mode == ImpactMode.DryRun)
                 return Report(ImpactOutcome.Planned, ImpactExitCode.Success);
 
+            // Recheck the comparison before and after filtered execution. Do not report a
+            // successful selection if the developer edited the checkout during the run.
+            GitAdapter? selectionGit = null;
+            string? selectionFingerprint = null;
+            if (analysis.Plan.MethodSelections.Count > 0 && analysis.Changes is { } selectedChanges)
+            {
+                selectionGit = await GitAdapter.OpenAsync(gate, analysis.Root, cancellationToken).ConfigureAwait(false);
+                selectionFingerprint = await selectionGit.ReadFingerprintAsync(selectedChanges, cancellationToken).ConfigureAwait(false);
+            }
+
+            async Task VerifySelectionInputsAsync()
+            {
+                if (selectionGit is null || analysis.Changes is not { } expected) return;
+                var current = await selectionGit.ReadChangeSetAsync(request.Analysis.Comparison, cancellationToken).ConfigureAwait(false);
+                if (current.Comparison != expected.Comparison || !current.Files.SequenceEqual(expected.Files) ||
+                    await selectionGit.ReadFingerprintAsync(current, cancellationToken).ConfigureAwait(false) != selectionFingerprint)
+                    throw new ImpactException(ImpactExitCode.Analysis, "Repository inputs changed during filtered execution.");
+            }
+
             runs = [];
             var runner = new TestRunner(gate);
             for (var index = 0; index < projects.Count; index++)
             {
                 observer?.ProjectStarted(projects[index].Path, index + 1, projects.Count);
-                var run = await runner.RunAsync(analysis.Root, projects[index], request.Analysis.Configuration, request.Timeout, cancellationToken).ConfigureAwait(false);
+                await VerifySelectionInputsAsync().ConfigureAwait(false);
+                var filter = request.Mode == ImpactMode.Shadow ? null : analysis.Plan.MethodSelections.GetValueOrDefault(projects[index].Path);
+                var run = await runner.RunAsync(analysis.Root, projects[index], request.Analysis.Configuration, request.Timeout, cancellationToken, filter).ConfigureAwait(false);
+                await VerifySelectionInputsAsync().ConfigureAwait(false);
                 runs.Add(run);
                 observer?.ProjectEnded(run);
             }

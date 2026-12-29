@@ -40,7 +40,7 @@ public sealed class TestRunnerResultTests : TestRunnerTests
         Assert.Equal(ProjectRunStatus.TestsFailed, failed.Status);
         Assert.Equal(1, failed.ExitCode);
         Assert.Equal(new TestCounts(3, 1, 1, 1), failed.Counts);
-        Assert.Equal(new TestResult("N.T.F", "N.T", TestResultStatus.Failed, "why"), failed.Tests[0]);
+        Assert.Equal(new TestResult("N.T.F", "N.T", TestResultStatus.Failed, "why") { MethodName = "F" }, failed.Tests[0]);
         Assert.Equal(ProjectRunStatus.Passed, skipped.Status);
     }
 }

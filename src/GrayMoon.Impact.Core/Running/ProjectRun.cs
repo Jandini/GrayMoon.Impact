@@ -18,7 +18,10 @@ public sealed record TestCounts(int Total, int Passed, int Failed, int Skipped)
 }
 
 /// <param name="ClassName">Null when the result file does not give it.</param>
-public sealed record TestResult(string Name, string? ClassName, TestResultStatus Status, string? Message);
+public sealed record TestResult(string Name, string? ClassName, TestResultStatus Status, string? Message)
+{
+    public string? MethodName { get; init; }
+}
 
 public enum TestResultStatus
 {

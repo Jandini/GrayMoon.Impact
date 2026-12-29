@@ -20,14 +20,15 @@ internal sealed record ResultFile(IReadOnlyList<TestResult> Tests, IReadOnlyList
         var classes = root.Descendants(Namespace + "UnitTest")
             .Where(test => test.Attribute("id") is not null)
             .GroupBy(test => test.Attribute("id")!.Value)
-            .ToDictionary(group => group.Key, group => group.First().Element(Namespace + "TestMethod")?.Attribute("className")?.Value);
+            .ToDictionary(group => group.Key, group => group.First().Element(Namespace + "TestMethod"));
 
         var tests = root.Descendants(Namespace + "UnitTestResult")
             .Select(result => new TestResult(
                 result.Attribute("testName")?.Value ?? throw new XmlException("A test has no name."),
-                classes.GetValueOrDefault(result.Attribute("testId")?.Value ?? ""),
+                classes.GetValueOrDefault(result.Attribute("testId")?.Value ?? "")?.Attribute("className")?.Value,
                 Status(result.Attribute("outcome")?.Value),
-                result.Descendants(Namespace + "Message").FirstOrDefault()?.Value))
+                result.Descendants(Namespace + "Message").FirstOrDefault()?.Value)
+                { MethodName = classes.GetValueOrDefault(result.Attribute("testId")?.Value ?? "")?.Attribute("name")?.Value })
             .ToList();
 
         var errors = summary.Descendants(Namespace + "RunInfo")

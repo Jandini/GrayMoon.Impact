@@ -306,6 +306,12 @@ public sealed class GitAdapter
         return [.. result.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)];
     }
 
+    internal Task<ProcessResult> CreateBaselineAsync(string path, string commit, CancellationToken token) =>
+        RunAsync(["-c", "core.hooksPath=" + Path.Combine(Path.GetTempPath(), "gm-impact-no-hooks"), "worktree", "add", "--detach", path, commit], token);
+
+    internal Task<ProcessResult> RemoveBaselineAsync(string path, CancellationToken token) =>
+        RunAsync(["worktree", "remove", "--force", path], token);
+
     private Task<ProcessResult> RunAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
         RunAsync(_gate, Root, arguments, cancellationToken);
 

@@ -24,6 +24,8 @@ public sealed record ImpactRequest(ImpactMode Mode, AnalysisRequest Analysis)
 
     /// <summary>In CI, an empty change set without a base is probably an error in the workflow.</summary>
     public bool IsCi { get; init; }
+
+    public bool ExperimentalTestSelection { get; init; }
 }
 
 /// <summary>The final result of a command. The names are stable, because the JSON document contains them.</summary>

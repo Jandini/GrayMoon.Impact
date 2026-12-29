@@ -36,6 +36,8 @@ internal sealed record ReportDocument
     /// <summary>The test projects of the plan.</summary>
     public IReadOnlyList<string> Projects { get; init; } = [];
 
+    public IReadOnlyList<MethodSelectionDocument> MethodSelections { get; init; } = [];
+
     public ExecutionDocument? Execution { get; init; }
 
     /// <summary>Only for "doctor".</summary>
@@ -60,6 +62,8 @@ internal sealed record ScopeDocument(string? Solution, int Projects, int TestPro
 /// <param name="Effect">"tests", "noTests", "inert" or "fullSuite".</param>
 internal sealed record ChangedFileDocument(
     string Path, string Change, string Effect, string? Reason, IReadOnlyList<string> Owners, IReadOnlyList<string> TestProjects);
+
+internal sealed record MethodSelectionDocument(string Project, int DiscoveredMethods, IReadOnlyList<string> Methods, string Filter);
 
 internal sealed record ReasonDocument(string Code, string? Path);
 

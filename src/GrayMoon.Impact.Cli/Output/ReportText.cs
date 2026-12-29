@@ -45,6 +45,19 @@ internal static class ReportText
                 yield return line;
         }
 
+        if (!quiet && report.MethodSelections.Count > 0)
+        {
+            yield return new("");
+            yield return new("Experimental individual test selection", LineStyle.Heading);
+            foreach (var selection in report.MethodSelections)
+            {
+                yield return new($"  {selection.Project}: {selection.Methods.Count}/{selection.DiscoveredMethods} methods");
+                if (verbose)
+                    foreach (var method in selection.Methods)
+                        yield return new($"    {method}", LineStyle.Dim);
+            }
+        }
+
         foreach (var line in Execution(report, quiet, verbose).Concat(Shadow(report)).Concat(Diagnostics(report)))
             yield return line;
 

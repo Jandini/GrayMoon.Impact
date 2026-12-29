@@ -40,6 +40,10 @@ internal static class ReportDocumentFactory
             FullSuite = plan?.IsFullSuite ?? false,
             Reasons = [.. (plan?.FullSuiteReasons ?? []).Select(reason => new ReasonDocument(reason.Code, reason.Path is null ? null : Clean(reason.Path)))],
             Projects = CleanAll((plan?.Projects ?? []).Select(project => project.Path)),
+            Level = plan?.MethodSelections.Count > 0 ? "experimental-test" : "project",
+            MethodSelections = plan is null ? [] : [.. plan.MethodSelections.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => new MethodSelectionDocument(Clean(pair.Key), pair.Value.DiscoveredMethods,
+                    CleanAll(pair.Value.Methods.Keys.Order(StringComparer.Ordinal)), Clean(pair.Value.Filter)))],
             Execution = report.Runs is null ? null : Create(report.Runs, plan!, report.Request.Mode == ImpactMode.Shadow),
             Diagnostics = [.. diagnostics],
             TimingsMs = new TimingsDocument((long)report.AnalysisTime.TotalMilliseconds, (long?)report.TestTime?.TotalMilliseconds),

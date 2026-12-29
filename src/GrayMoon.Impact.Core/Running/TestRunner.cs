@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using GrayMoon.Impact.Core.Processes;
 using GrayMoon.Impact.Core.Projects;
+using GrayMoon.Impact.Core.Selection;
 
 namespace GrayMoon.Impact.Core.Running;
 
@@ -11,7 +12,7 @@ public sealed partial class TestRunner(IProcessGate gate)
 {
     private const int MaxMessageLines = 10;
 
-    public async Task<ProjectRun> RunAsync(string root, Project project, string? configuration, TimeSpan? timeout, CancellationToken cancellationToken)
+    public async Task<ProjectRun> RunAsync(string root, Project project, string? configuration, TimeSpan? timeout, CancellationToken cancellationToken, MethodSelection? selection = null)
     {
         var clock = Stopwatch.StartNew();
         var results = Directory.CreateTempSubdirectory("gm-impact-");
@@ -25,13 +26,32 @@ public sealed partial class TestRunner(IProcessGate gate)
             if (configuration is not null)
                 arguments.AddRange(["--configuration", configuration]);
 
+            if (selection is not null)
+                arguments.AddRange(["--no-build", "--no-restore", "--filter", selection.Filter]);
+
             var result = await gate.RunAsync(DotnetCommand.Create(root, timeout, arguments), cancellationToken).ConfigureAwait(false);
-            return Evaluate(project, result, results.FullName, timeout, clock.Elapsed);
+            var run = Evaluate(project, result, results.FullName, timeout, clock.Elapsed);
+            return selection is null ? run : VerifySelection(run, selection);
         }
         finally
         {
             Delete(results);
         }
+    }
+
+    internal static ProjectRun VerifySelection(ProjectRun run, MethodSelection selection)
+    {
+        if (run.Status is not (ProjectRunStatus.Passed or ProjectRunStatus.TestsFailed)) return run;
+        var actual = run.Tests.Where(test => test.ClassName is not null && test.MethodName is not null)
+            .GroupBy(test => test.ClassName + "." + test.MethodName, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        var missing = selection.Methods.Where(pair => actual.GetValueOrDefault(pair.Key) < pair.Value).Select(pair => pair.Key).ToArray();
+        if (missing.Length == 0) return run;
+        return run with
+        {
+            Status = ProjectRunStatus.RunnerFailed,
+            Message = "Filtered execution did not return all expected test identities: " + string.Join(", ", missing.Take(10)),
+        };
     }
 
     private static ProjectRun Evaluate(Project project, ProcessResult result, string folder, TimeSpan? timeout, TimeSpan duration)

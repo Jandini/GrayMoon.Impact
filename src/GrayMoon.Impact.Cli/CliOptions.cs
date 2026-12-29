@@ -35,6 +35,8 @@ internal sealed class CliOptions
 
     public Option<bool> NoColor { get; } = new("--no-color") { Description = "Show no colors." };
 
+    public Option<bool> ExperimentalTestSelection { get; } = new("--experimental-test-selection") { Description = "Opt in to provisional IL-based individual test selection. Builds an isolated baseline and uses conservative project fallback. Run the full suite before merging." };
+
     public Option<bool> All { get; } = new("--all") { Description = "Run the full suite. This needs no base." };
 
     public Option<bool> Shadow { get; } = new("--shadow") { Description = "Run the full suite and list each failed test that is not in the plan. This measures the selection and saves no time." };
