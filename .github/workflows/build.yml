@@ -45,6 +45,15 @@ jobs:
       - name: Analyze this repository
         run: dotnet src/GrayMoon.Impact.Cli/bin/Release/net10.0/gm-impact.dll run --all --dry-run --solution GrayMoon.Impact.slnx --configuration Release
 
+      - name: Verify direct development installation
+        shell: pwsh
+        run: |
+          ./dev/Install.ps1
+          gm-impact --version
+          if ((Get-Command gm-impact).Source -ne (Join-Path $HOME $(if ($IsWindows) { '.graymoon/impact/dev/gm-impact.exe' } else { '.graymoon/impact/dev/gm-impact' }))) {
+            throw 'gm-impact did not resolve to the development installation.'
+          }
+
       - name: Upload the test results
         if: always()
         uses: actions/upload-artifact@v7
