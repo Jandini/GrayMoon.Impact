@@ -22,34 +22,34 @@ The plans of the last 60 commits, each compared with its parent:
 
 ## Missed tests
 
-A shadow run makes the plan, runs the full suite, and compares. A commit of `main` has no failing tests, so the runs use the new tests of a commit with the old product code. In the rows with a plan of `Worker` only, just the code of `GrayMoon.Worker` is old.
+A shadow run makes the plan, runs the full suite, and compares. A commit of `main` has no failing tests, so the runs use the new tests of a commit with the old product code. In 10 runs only the code of `GrayMoon.Worker` is old: the rows with a plan of `Worker` only, and `2c72accc`.
 
-22 commits. The column "Failed tests" has the failed and all tests of each project.
+22 commits. The column "Failed tests" has the failed and all tests of each project. The times are the sum of the `dotnet test` runs with their builds. They are given only when all three projects were built, because a failed build ends early.
 
-| Commit | Plan | Failed tests | Missed |
-|---|---|---|---|
-| `0153903e` | Worker | App 0 of 5289; Common 0 of 480; Worker not built | 0 |
-| `2c72accc` | App, Worker | App 0 of 11273; Common 0 of 555; Worker not built | 0 |
-| `2cf69a39` | App, Common, Worker | App not built; Common not built; Worker 1 of 1269 | 0 |
-| `333423da` | App | App 1 of 6138; Common 0 of 484; Worker 0 of 1331 | 0 |
-| `40d10d3a` | Worker | App 0 of 5485; Common 0 of 480; Worker not built | 0 |
-| `4a91dceb` | App | App 2 of 6258; Common 0 of 487; Worker 0 of 1331 | 0 |
-| `51270c60` | App | App 1 of 5979; Common 0 of 484; Worker 0 of 1270 | 0 |
-| `6360d6de` | App | App 3 of 6218; Common 0 of 484; Worker 0 of 1331 | 0 |
-| `71b47a16` | Worker | App 0 of 5924; Common 0 of 484; Worker not built | 0 |
-| `843bcc13` | Worker | App 0 of 5774; Common 0 of 480; Worker not built | 0 |
-| `85d3eaf7` | Worker | App 0 of 5294; Common 0 of 480; Worker not built | 0 |
-| `a432bb6c` | Worker | App 0 of 5511; Common 0 of 480; Worker not built | 0 |
-| `b2edb4ca` | App, Common, Worker | App not built; Common 0 of 484; Worker 2 of 1331 | 0 |
-| `ba45fa0e` | App | App not built; Common 0 of 484; Worker 0 of 1331 | 0 |
-| `c4d882fb` | App | App not built; Common 0 of 484; Worker 0 of 1331 | 0 |
-| `daaf035e` | App | App not built; Common 0 of 484; Worker 1 of 1270 | 1 (not real) |
-| `e5204ad5` | Worker | App 0 of 5498; Common 0 of 480; Worker 4 of 1173 | 0 |
-| `e58e4046` | Worker | App 0 of 6266; Common 0 of 487; Worker 4 of 1338 | 0 |
-| `e5bb6ec5` | App | App not built; Common 0 of 480; Worker 0 of 1269 | 0 |
-| `ef848408` | App | App not built; Common 0 of 487; Worker 0 of 1331 | 0 |
-| `f2e4d787` | Worker | App 0 of 6001; Common 0 of 484; Worker not built | 0 |
-| `ff9a3be3` | App, Common, Worker | App not built; Common not built; Worker 0 of 1331 | 0 |
+| Commit | Plan | Failed tests | Missed | Time of the plan and of the full suite |
+|---|---|---|---|---|
+| `0153903e` | Worker | App 0 of 5289; Common 0 of 480; Worker not built | 0 | - |
+| `2c72accc` | App, Worker | App 0 of 11273; Common 0 of 555; Worker not built | 0 | - |
+| `2cf69a39` | App, Common, Worker | App not built; Common not built; Worker 1 of 1269 | 0 | - |
+| `333423da` | App | App 1 of 6138; Common 0 of 484; Worker 0 of 1331 | 0 | 102 of 513 s (20%) |
+| `40d10d3a` | Worker | App 0 of 5485; Common 0 of 480; Worker not built | 0 | - |
+| `4a91dceb` | App | App 2 of 6258; Common 0 of 487; Worker 0 of 1331 | 0 | 251 of 1689 s (15%) |
+| `51270c60` | App | App 1 of 5979; Common 0 of 484; Worker 0 of 1270 | 0 | 329 of 966 s (34%) |
+| `6360d6de` | App | App 3 of 6218; Common 0 of 484; Worker 0 of 1331 | 0 | 124 of 619 s (20%) |
+| `71b47a16` | Worker | App 0 of 5924; Common 0 of 484; Worker not built | 0 | - |
+| `843bcc13` | Worker | App 0 of 5774; Common 0 of 480; Worker not built | 0 | - |
+| `85d3eaf7` | Worker | App 0 of 5294; Common 0 of 480; Worker not built | 0 | - |
+| `a432bb6c` | Worker | App 0 of 5511; Common 0 of 480; Worker not built | 0 | - |
+| `b2edb4ca` | App, Common, Worker | App not built; Common 0 of 484; Worker 2 of 1331 | 0 | - |
+| `ba45fa0e` | App | App not built; Common 0 of 484; Worker 0 of 1331 | 0 | - |
+| `c4d882fb` | App | App not built; Common 0 of 484; Worker 0 of 1331 | 0 | - |
+| `daaf035e` | App | App not built; Common 0 of 484; Worker 1 of 1270 | 1 (not real) | - |
+| `e5204ad5` | Worker | App 0 of 5498; Common 0 of 480; Worker 4 of 1173 | 0 | 1071 of 1456 s (74%) |
+| `e58e4046` | Worker | App 0 of 6266; Common 0 of 487; Worker 4 of 1338 | 0 | 660 of 877 s (75%) |
+| `e5bb6ec5` | App | App not built; Common 0 of 480; Worker 0 of 1269 | 0 | - |
+| `ef848408` | App | App not built; Common 0 of 487; Worker 0 of 1331 | 0 | - |
+| `f2e4d787` | Worker | App 0 of 6001; Common 0 of 484; Worker not built | 0 | - |
+| `ff9a3be3` | App, Common, Worker | App not built; Common not built; Worker 0 of 1331 | 0 | - |
 
 - **All three projects were built in 6 of 22 runs.** In the others the new tests of at least one project need new code and do not compile. Such a run shows only that the other projects have no failing test outside the plan.
 - 18 failing tests were in projects of the plan.

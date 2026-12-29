@@ -76,6 +76,8 @@ It works, and a sync is always necessary. Measured with version 1.6.7 on Windows
 
 The 38 references all go to GrayMoon methods or types with the names `Contains`, `Enqueue` and `List`. The lines that were examined use the types of .NET with these names, so the new index is wrong there and the sync is right. No real reference was found missing. But a sync does not always give the result of a new index, and a missing reference can leave out a test.
 
+The steps in the README were run once on Windows with a repository of two projects: full index, new clone, restore, `codegraph sync`, `gm-impact run --level class`. It ran 1 of 3 tests, the right one. The restored folder does not count as a change.
+
 Read in the source:
 
 - The size and time of a file are only a first check, and the content hash decides. A new checkout is no problem. File paths are relative.

@@ -9,7 +9,7 @@ A selection is not equal to the full suite. Use `gm-impact` for fast answers whi
 - Git
 - A .NET 10 SDK or later
 - Test projects that run on VSTest (xUnit, NUnit or MSTest with `Microsoft.NET.Test.Sdk`)
-- Only for the experimental `--level class`: [CodeGraph](https://www.npmjs.com/package/@colbymchenry/codegraph) 1.6.7 with an index of the repository
+- Only for the experimental `--level class`: [CodeGraph](https://www.npmjs.com/package/@colbymchenry/codegraph) 1.6.7, installed with `npm install --global`, and an index of the repository
 
 `gm-impact doctor` examines all of this and changes nothing.
 
