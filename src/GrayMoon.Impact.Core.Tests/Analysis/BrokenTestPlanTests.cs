@@ -34,7 +34,7 @@ public sealed class BrokenTestPlanTests : IDisposable
 
         var result = await _fixture.AnalyzeAsync();
 
-        Assert.False(result.Plan.IsFullSuite);
+        Assert.Equal(change == "deleted file", result.Plan.IsFullSuite);
         Assert.Equal(expected, AnalysisFixture.Names(result));
     }
 }

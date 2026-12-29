@@ -33,7 +33,7 @@ public sealed class DoctorTests : IDisposable
 
         Assert.Equal(0, exitCode);
         // The project has no restore, which is a warning.
-        Assert.Equal(["git ok", "repository ok", "dotnet ok", "runner ok", "projects ok", "projects warning", "provider note"], checks);
+        Assert.Equal(["git ok", "repository ok", "dotnet ok", "runner ok", "projects ok", "projects warning"], checks);
         Assert.Equal(before, Files());
     }
 
@@ -82,7 +82,7 @@ public sealed class DoctorTests : IDisposable
         Assert.Contains("repository failed", outside.Checks);
         Assert.Contains("dotnet ok", outside.Checks);
         Assert.Contains("repository failed", missing.Checks);
-        Assert.Equal(["git ok", "repository ok", "dotnet failed", "provider note"], sdk.Checks);
+        Assert.Equal(["git ok", "repository ok", "dotnet failed"], sdk.Checks);
     }
 
     [Fact]

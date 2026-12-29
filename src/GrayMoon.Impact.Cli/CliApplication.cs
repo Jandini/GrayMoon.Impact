@@ -58,20 +58,20 @@ internal sealed class CliApplication(CliEnvironment environment)
 
         var analyze = new Command("analyze", "Shows the plan. It starts no build, no restore and no test.");
         _options.AddTo(
-            analyze, _options.Path, _options.Solution, _options.Base, _options.Head, _options.MergeBase, _options.Level,
+            analyze, _options.Path, _options.Solution, _options.Base, _options.Head, _options.MergeBase,
             _options.Configuration, _options.Format, _options.Quiet, _options.Verbose, _options.NoColor);
         analyze.SetAction((result, token) => ExecuteAsync(result, "analyze", ImpactMode.Analyze, token));
 
         var run = new Command("run", "Runs the affected test projects with 'dotnet test' and VSTest. This executes code of the repository.");
         _options.AddTo(
-            run, _options.Path, _options.Solution, _options.Base, _options.Head, _options.MergeBase, _options.All, _options.Level,
+            run, _options.Path, _options.Solution, _options.Base, _options.Head, _options.MergeBase, _options.All,
             _options.Shadow, _options.DryRun, _options.Timeout, _options.Configuration, _options.Format, _options.Quiet, _options.Verbose, _options.NoColor);
         run.SetAction((result, token) => ExecuteAsync(result, "run", result.GetValue(_options.Shadow) ? ImpactMode.Shadow : result.GetValue(_options.DryRun) ? ImpactMode.DryRun : ImpactMode.Run, token));
 
         root.Subcommands.Add(analyze);
         root.Subcommands.Add(run);
 
-        var doctor = new Command("doctor", "Examines Git, the .NET SDK, the projects, the runner and CodeGraph. It changes nothing and installs nothing.");
+        var doctor = new Command("doctor", "Examines Git, the .NET SDK, the projects and the runner. It changes nothing and installs nothing.");
         _options.AddTo(
             doctor, _options.Path, _options.Solution, _options.Configuration, _options.Format, _options.Quiet, _options.Verbose, _options.NoColor);
         doctor.SetAction(ExamineAsync);
@@ -91,8 +91,6 @@ internal sealed class CliApplication(CliEnvironment environment)
                 Solution = result.GetValue(_options.Solution) is { } solution ? FullPath(solution) : null,
                 Configuration = result.GetValue(_options.Configuration),
                 AllowChanges = mode != ImpactMode.Analyze,
-                ClassLevel = result.GetValue(_options.Level) == CliOptions.ClassLevel,
-                SearchPath = environment.GetVariable("PATH"),
             })
         {
             Timeout = result.GetValue(_options.Timeout),
@@ -109,7 +107,7 @@ internal sealed class CliApplication(CliEnvironment environment)
     private async Task<int> ExamineAsync(ParseResult result, CancellationToken cancellationToken)
     {
         var clock = Stopwatch.StartNew();
-        var report = await new ImpactDoctor(environment.Gate, environment.GetVariable("PATH")).ExamineAsync(
+        var report = await new ImpactDoctor(environment.Gate).ExamineAsync(
             new DoctorRequest(FullPath(result.GetValue(_options.Path) ?? "."))
             {
                 Solution = result.GetValue(_options.Solution) is { } solution ? FullPath(solution) : null,

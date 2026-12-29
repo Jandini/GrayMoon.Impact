@@ -9,7 +9,6 @@ A selection is not equal to the full suite. Use `gm-impact` for fast answers whi
 - Git
 - A .NET 10 SDK or later
 - Test projects that run on VSTest (xUnit, NUnit or MSTest with `Microsoft.NET.Test.Sdk`)
-- Only for the experimental `--level class`: [CodeGraph](https://www.npmjs.com/package/@colbymchenry/codegraph) 1.6.7, installed with `npm install --global`, and an index of the repository
 
 `gm-impact doctor` examines all of this and changes nothing.
 
@@ -38,7 +37,7 @@ gm-impact run --base origin/main --merge-base  Compare with the point where the 
 gm-impact run --dry-run                        Show the plan of a run. This can restore projects.
 gm-impact run --all                            Run the full suite.
 gm-impact run --shadow                         Run the full suite and list each failed test that the plan does not contain.
-gm-impact doctor                               Examine Git, the SDK, the projects and CodeGraph.
+gm-impact doctor                               Examine Git, the SDK, the projects and VSTest.
 ```
 
 The working tree counts as part of the change: staged, unstaged and untracked files. With `--head <commit>` the tool compares two commits. The working tree must then be at that commit, without changes.
@@ -53,7 +52,6 @@ The working tree counts as part of the change: staged, unstaged and untracked fi
 | `--base <revision>` | Compare with this commit. The default is `HEAD` |
 | `--head <revision>` | Compare the base with this commit |
 | `--merge-base` | Compare with the merge base of the base and the target |
-| `--level project\|class` | `project` is the default. `class` is experimental, see below |
 | `--timeout <time>` | The limit for each test project, for example `90s`, `10m` or `1h` |
 | `--format auto\|rich\|plain\|json` | `auto` is `rich` in a terminal, and `plain` in CI or for a file |
 | `--quiet`, `--verbose`, `--no-color` | Less text, more text, no colors |
@@ -78,7 +76,7 @@ The working tree counts as part of the change: staged, unstaged and untracked fi
 
 1. A changed file belongs to each project that has it as an item (`Compile`, `Content`, `None`, `EmbeddedResource`, `AdditionalFiles`, `Page`, `Protobuf`) and to the projects in the nearest folder above it.
 2. The plan contains each test project that refers to one of these projects, directly or through other projects.
-3. A file that can change everything selects the full suite: `*.props`, `*.targets`, `*.sln`, `*.slnx`, `*.slnf`, `global.json`, `nuget.config`, `.editorconfig`, `.globalconfig`, a submodule, a deleted project, and each file without an owner. Only `*.md` and `LICENSE*` files without an owner select nothing.
+3. A file that can change everything selects the full suite: `*.props`, `*.targets`, `*.sln`, `*.slnx`, `*.slnf`, `global.json`, `nuget.config`, `.editorconfig`, `.globalconfig`, a submodule, a deleted file with unknown historical ownership, and each file without an owner. Only non-deleted `*.md` and `LICENSE*` files without an owner select nothing.
 
 When the tool is not certain, it selects more. When it cannot make a safe plan, it stops with an exit code that is not 0.
 
@@ -97,23 +95,6 @@ When the tool is not certain, it selects more. When it cannot make a safe plan, 
 - A project reference to a file outside the repository is not examined. The tool gives a warning.
 - Only VSTest is supported. A planned test project on Microsoft.Testing.Platform stops the run with exit code 3.
 - The change of one central file runs everything, so small repositories and large test projects save little.
-
-### The class level is an experiment
-
-`--level class` asks CodeGraph which test classes use the changed C# code, and starts only these. **It can leave out an affected test, and it does not see that.** CodeGraph 1.6.7 has no link for these forms:
-
-- a call between two parts of a partial type
-- a constructor chain, `: this(...)`
-- a constant as the default value of a parameter
-- an attribute
-- a cast, an `is` pattern, a `switch` pattern, and `with` on a cast record
-- `typeof`, a generic type argument and a generic constraint
-- code in `.razor` files, and links that exist only at run time, for example reflection and dependency injection
-- `new` in a file that has a `using` and its `namespace` on the same line
-
-The tool keeps the whole project in each case that it can recognize: a partial type, a changed file that is not C#, a changed or affected test helper, more than 20 changed files, a deleted file, an index that is not complete, and others. In the measured commits of GrayMoon, this was the result almost every time.
-
-The class level changes the index of CodeGraph in your repository (`codegraph sync`) before it asks, except in `analyze`. Two commands at the same time can change the same index.
 
 ## Continuous integration
 
@@ -153,17 +134,9 @@ The tool runs the selected test projects one after the other. When your workflow
 
 Always give `--base` in CI. Without it the tool compares with `HEAD` and finds no change in a clean checkout, so `run` stops with exit code 2.
 
-A new CodeGraph index can take longer than the tests. For `--level class` in CI you can save the folder `.codegraph` in a cache:
-
-1. A job on `main` makes a full index with `codegraph init` and saves it. Put the operating system and the version of CodeGraph in the key.
-2. The job of a pull request restores it and runs `codegraph sync`, which indexes only the files that changed.
-3. The job of a pull request does not save it. A sync can keep an old reference or miss a new one in rare cases, and such errors add up when each sync starts from the one before. A missing reference can leave out a test, so keep the full suite before the merge.
-
-[What was measured](docs/evidence/roslyn-research.md#the-codegraph-database-in-github-actions). It was not run in GitHub Actions.
-
 ## Platforms
 
-The workflow `Build` builds and tests the tool on Windows, Linux and macOS. All tests pass on the three GitHub runners `windows-latest`, `ubuntu-latest` and `macos-latest`.
+The workflow `Build` builds and tests the tool on Windows, Linux and macOS. The workflow targets the three GitHub runners `windows-latest`, `ubuntu-latest` and `macos-latest`.
 
 ## Build
 
@@ -171,8 +144,6 @@ The workflow `Build` builds and tests the tool on Windows, Linux and macOS. All 
 dotnet build GrayMoon.Impact.slnx
 dotnet test GrayMoon.Impact.slnx
 ```
-
-The tests of the class level need CodeGraph 1.6.7 on the `PATH` or in the folder of the variable `GM_IMPACT_PROVIDER_PATH`. Without it they are skipped on your computer. In CI they fail.
 
 A person starts the workflow `Release` with a version tag on `main`. No other workflow publishes a package. It uses [trusted publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing), so the repository holds no key of nuget.org. It needs:
 

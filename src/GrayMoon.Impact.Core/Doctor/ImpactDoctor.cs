@@ -1,7 +1,6 @@
 using GrayMoon.Impact.Core.Git;
 using GrayMoon.Impact.Core.Processes;
 using GrayMoon.Impact.Core.Projects;
-using GrayMoon.Impact.Core.Provider;
 
 namespace GrayMoon.Impact.Core.Doctor;
 
@@ -27,7 +26,7 @@ public sealed record DoctorRequest(string Folder)
 public sealed record DoctorReport(ImpactOutcome Outcome, ImpactExitCode ExitCode, IReadOnlyList<DoctorCheck> Checks);
 
 /// <summary>Examines what the commands need. It changes nothing and installs nothing.</summary>
-public sealed class ImpactDoctor(IProcessGate gate, string? searchPath)
+public sealed class ImpactDoctor(IProcessGate gate)
 {
     private static readonly TimeSpan CommandLimit = TimeSpan.FromSeconds(60);
 
@@ -55,7 +54,6 @@ public sealed class ImpactDoctor(IProcessGate gate, string? searchPath)
                     await ExamineAsync("projects", () => ExamineProjectsAsync(git, request, cancellationToken)).ConfigureAwait(false);
             }
 
-            await ExamineProviderAsync(folder, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -81,25 +79,6 @@ public sealed class ImpactDoctor(IProcessGate gate, string? searchPath)
             _checks.Add(new("projects", DoctorStatus.Warning, $"{project.Path}: The project uses Microsoft.Testing.Platform. The tool supports only VSTest and cannot start its tests."));
         foreach (var warning in graph.Warnings)
             _checks.Add(new("projects", DoctorStatus.Warning, $"{warning.Path}: {warning.Message}"));
-    }
-
-    private async Task ExamineProviderAsync(string folder, CancellationToken cancellationToken)
-    {
-        const string Unused = "The default selection of whole test projects does not use it.";
-        if (ProviderCommand.Find(searchPath) is not { } command)
-        {
-            _checks.Add(new("provider", DoctorStatus.Note, $"CodeGraph is not installed. {Unused}"));
-            return;
-        }
-
-        var result = await gate.RunAsync(command.Create(folder, CommandLimit, "--version"), cancellationToken).ConfigureAwait(false);
-        var text = result.Output.Trim();
-        if (!result.Succeeded || !Version.TryParse(text, out _))
-            _checks.Add(new("provider", DoctorStatus.Note, $"CodeGraph does not give its version. {Unused}"));
-        else if (text != ProviderCommand.SupportedVersion)
-            _checks.Add(new("provider", DoctorStatus.Note, $"CodeGraph {text} is not the version that '--level class' supports, which is {ProviderCommand.SupportedVersion}. {Unused}"));
-        else
-            Ok("provider", $"CodeGraph {text}");
     }
 
     private async Task<bool> ExamineAsync(string name, Func<Task> examine)

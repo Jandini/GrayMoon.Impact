@@ -40,12 +40,6 @@ internal static class ReportDocumentFactory
             FullSuite = plan?.IsFullSuite ?? false,
             Reasons = [.. (plan?.FullSuiteReasons ?? []).Select(reason => new ReasonDocument(reason.Code, reason.Path is null ? null : Clean(reason.Path)))],
             Projects = CleanAll((plan?.Projects ?? []).Select(project => project.Path)),
-            Level = report.Request.Analysis.ClassLevel ? CliOptions.ClassLevel : CliOptions.ProjectLevel,
-            Provider = plan?.Classes?.ProviderVersion is { } version ? $"codegraph {Clean(version)}" : null,
-            ClassLevel = plan?.Classes is { } classes
-                ? new ClassLevelDocument(true, classes.IndexUpdated, classes.ProviderMessage is null ? null : CleanLines(classes.ProviderMessage), [.. classes.Decisions.Select(decision =>
-                    new ProjectClassesDocument(Clean(decision.Project), decision.Classes is null ? null : CleanAll(decision.Classes), decision.ReasonCode, decision.Path is null ? null : Clean(decision.Path)))])
-                : null,
             Execution = report.Runs is null ? null : Create(report.Runs, plan!, report.Request.Mode == ImpactMode.Shadow),
             Diagnostics = [.. diagnostics],
             TimingsMs = new TimingsDocument((long)report.AnalysisTime.TotalMilliseconds, (long?)report.TestTime?.TotalMilliseconds),

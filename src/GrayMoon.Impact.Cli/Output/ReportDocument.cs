@@ -9,7 +9,7 @@ namespace GrayMoon.Impact.Cli.Output;
 /// </summary>
 internal sealed record ReportDocument
 {
-    public int SchemaVersion { get; init; } = 1;
+    public int SchemaVersion { get; init; } = 2;
 
     public required string ToolVersion { get; init; }
 
@@ -36,12 +36,6 @@ internal sealed record ReportDocument
     /// <summary>The test projects of the plan.</summary>
     public IReadOnlyList<string> Projects { get; init; } = [];
 
-    /// <summary>The provider with its version, for example "codegraph 1.6.7", or null when the tool did not use it.</summary>
-    public string? Provider { get; init; }
-
-    /// <summary>Null at the project level.</summary>
-    public ClassLevelDocument? ClassLevel { get; init; }
-
     public ExecutionDocument? Execution { get; init; }
 
     /// <summary>Only for "doctor".</summary>
@@ -67,16 +61,6 @@ internal sealed record ScopeDocument(string? Solution, int Projects, int TestPro
 internal sealed record ChangedFileDocument(
     string Path, string Change, string Effect, string? Reason, IReadOnlyList<string> Owners, IReadOnlyList<string> TestProjects);
 
-/// <param name="IndexUpdated">The command changed the provider index of the repository.</param>
-/// <param name="Message">Why the provider gave no answer, or null.</param>
-/// <param name="Projects">One entry for each project of the plan.</param>
-internal sealed record ClassLevelDocument(bool Experimental, bool IndexUpdated, string? Message, IReadOnlyList<ProjectClassesDocument> Projects);
-
-/// <param name="Classes">The classes of the plan, or null for the whole project.</param>
-/// <param name="Reason">Why the plan has the whole project, or null.</param>
-/// <param name="ReasonPath">The file that is the reason, or null.</param>
-internal sealed record ProjectClassesDocument(string Project, IReadOnlyList<string>? Classes, string? Reason, string? ReasonPath);
-
 internal sealed record ReasonDocument(string Code, string? Path);
 
 /// <param name="Counts">The sum of all projects, or null when no project gave a count.</param>
@@ -91,7 +75,7 @@ internal sealed record CountsDocument(int Total, int Passed, int Failed, int Ski
 internal sealed record ProjectRunDocument(
     string Path, bool InPlan, string Status, int? ExitCode, CountsDocument? Counts, IReadOnlyList<FailedTestDocument> FailedTests, string? Message, long DurationMs);
 
-/// <param name="Verdict">"included", "missed" or "unknown", or null without a shadow run.</param>
+/// <param name="Verdict">"included" or "missed", or null without a shadow run.</param>
 internal sealed record FailedTestDocument(string Name, string? ClassName, string? Message, string? Verdict);
 
 /// <param name="Status">"ok", "note", "warning" or "failed".</param>

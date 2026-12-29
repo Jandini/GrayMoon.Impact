@@ -118,7 +118,7 @@ public sealed partial class OutputTests
         var root = JsonDocument.Parse(Render(OutputFormat.Json)).RootElement;
 
         Assert.Equal(
-            ["schemaVersion", "toolVersion", "command", "outcome", "exitCode", "level", "comparison", "projectScope", "changedFiles", "fullSuite", "reasons", "projects", "provider", "classLevel", "execution", "checks", "diagnostics", "timingsMs"],
+            ["schemaVersion", "toolVersion", "command", "outcome", "exitCode", "level", "comparison", "projectScope", "changedFiles", "fullSuite", "reasons", "projects", "execution", "checks", "diagnostics", "timingsMs"],
             root.EnumerateObject().Select(property => property.Name));
         Assert.Equal(4, root.GetProperty("exitCode").GetInt32());
         Assert.Equal("buildOrRunnerFailed", root.GetProperty("outcome").GetString());
@@ -146,52 +146,14 @@ public sealed partial class OutputTests
         foreach (var (format, quiet) in new[] { (OutputFormat.Plain, false), (OutputFormat.Plain, true), (OutputFormat.Rich, true) })
         {
             var text = Render(format, quiet, document: document);
-            Assert.Contains("Shadow run: 3 failed tests: 1 included, 1 missed, 1 unknown", text);
+            Assert.Contains("Shadow run: 3 failed tests: 1 included, 2 missed", text);
             Assert.Contains("MISSED t/T.csproj: N.T.F", text);
         }
 
         var execution = JsonDocument.Parse(Render(OutputFormat.Json, document: document)).RootElement.GetProperty("execution");
-        Assert.Equal("N.T.F", Assert.Single(execution.GetProperty("missedTests").EnumerateArray()).GetProperty("name").GetString());
+        Assert.Equal(new[] { "N.T.F", "G" }, execution.GetProperty("missedTests").EnumerateArray().Select(test => test.GetProperty("name").GetString()));
         Assert.False(execution.GetProperty("projects")[0].GetProperty("inPlan").GetBoolean());
         Assert.DoesNotContain("Shadow", Render(OutputFormat.Plain));
-    }
-
-    [Fact]
-    public void The_class_level_is_experimental_in_each_format_and_names_each_whole_project()
-    {
-        var report = CreateReport();
-        var tests = new TestResult[] { new("N.A.F", "N.A", TestResultStatus.Failed, null), new("N.B.F", "N.B", TestResultStatus.Failed, null) };
-        report = report with
-        {
-            Request = report.Request with { Mode = ImpactMode.Shadow, Analysis = report.Request.Analysis with { ClassLevel = true } },
-            Analysis = report.Analysis! with
-            {
-                Plan = report.Analysis.Plan with
-                {
-                    Classes = new ClassPlan("1.6.7", true, "text of the provider", [new("t/T.csproj", ["N.A"], null, null), new("u/U.csproj", null, ReasonCodes.NotCSharp, "a.json")]),
-                },
-            },
-            Runs = [report.Runs![0] with { Tests = tests }, report.Runs[1] with { Tests = tests }],
-        };
-        var document = ReportDocumentFactory.Create("run", report);
-        var plain = Render(OutputFormat.Plain, document: document);
-        var level = JsonDocument.Parse(Render(OutputFormat.Json, document: document)).RootElement;
-
-        foreach (var text in new[] { plain, Render(OutputFormat.Plain, quiet: true, document: document), Render(OutputFormat.Rich, noColor: true, document: document) })
-        {
-            Assert.Contains("Level:  class (experimental)", text);
-            Assert.Contains("can miss an affected test", text);
-            Assert.Contains("codegraph 1.6.7. The command updated the provider index", text);
-            Assert.Contains("No class selection: text of the provider", text);
-            Assert.Contains("4 failed tests: 3 included, 1 missed", text);
-            Assert.Contains("MISSED t/T.csproj: N.B.F", text);
-        }
-
-        Assert.Contains("  t/T.csproj: 1 classes\n  u/U.csproj: whole project (not-csharp: a.json)\n", plain);
-        Assert.Contains("    N.A\n", Render(OutputFormat.Plain, verbose: true, document: document));
-        Assert.Equal(("class", "codegraph 1.6.7"), (level.GetProperty("level").GetString(), level.GetProperty("provider").GetString()));
-        Assert.True(level.GetProperty("classLevel").GetProperty("experimental").GetBoolean());
-        Assert.Equal("not-csharp", level.GetProperty("classLevel").GetProperty("projects")[1].GetProperty("reason").GetString());
     }
 
     [Fact]

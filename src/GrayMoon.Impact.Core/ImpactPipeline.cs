@@ -60,7 +60,7 @@ public sealed class ImpactPipeline(IProcessGate gate, IProgressObserver? observe
             for (var index = 0; index < projects.Count; index++)
             {
                 observer?.ProjectStarted(projects[index].Path, index + 1, projects.Count);
-                var run = await runner.RunAsync(analysis.Root, projects[index], request.Mode == ImpactMode.Shadow ? null : analysis.Plan.ClassesOf(projects[index].Path), request.Analysis.Configuration, request.Timeout, cancellationToken).ConfigureAwait(false);
+                var run = await runner.RunAsync(analysis.Root, projects[index], request.Analysis.Configuration, request.Timeout, cancellationToken).ConfigureAwait(false);
                 runs.Add(run);
                 observer?.ProjectEnded(run);
             }

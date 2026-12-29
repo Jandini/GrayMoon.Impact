@@ -15,9 +15,6 @@ internal enum OutputFormat
 /// <summary>The options that the commands share.</summary>
 internal sealed class CliOptions
 {
-    public const string ProjectLevel = "project";
-    public const string ClassLevel = "class";
-
     public Option<string?> Path { get; } = new("--path") { Description = "A folder in the repository. The default is the current folder.", HelpName = "folder" };
 
     public Option<string?> Solution { get; } = new("--solution") { Description = "Use only the projects of this solution file, and the projects they refer to.", HelpName = "file" };
@@ -29,8 +26,6 @@ internal sealed class CliOptions
     public Option<string?> Head { get; } = new("--head") { Description = "Compare the base with this commit. The working tree must be at this commit, without changes.", HelpName = "revision" };
 
     public Option<bool> MergeBase { get; } = new("--merge-base") { Description = "Compare with the merge base of the base and the target." };
-
-    public Option<string> Level { get; } = new("--level") { Description = "The level of the selection. 'project' selects whole test projects. 'class' is EXPERIMENTAL: it also removes test classes, needs CodeGraph 1.6.7 with an index, and can miss an affected test without a sign.", HelpName = "project|class", DefaultValueFactory = _ => ProjectLevel };
 
     public Option<OutputFormat> Format { get; } = new("--format") { Description = "The output format. 'auto' uses 'rich' in a terminal, and 'plain' in CI or for a file.", HelpName = "auto|rich|plain|json", CustomParser = ParseFormat, DefaultValueFactory = _ => OutputFormat.Auto };
 
@@ -48,8 +43,6 @@ internal sealed class CliOptions
 
     public Option<TimeSpan?> Timeout { get; } = new("--timeout") { Description = "The time limit for each test project, for example 90s, 10m or 1h. The default is no limit.", HelpName = "time", CustomParser = ParseTime };
 
-    public CliOptions() => Level.AcceptOnlyFromAmong(ProjectLevel, ClassLevel);
-
     public void AddTo(Command command, params Option[] options)
     {
         foreach (var option in options)
@@ -65,8 +58,6 @@ internal sealed class CliOptions
             command.AddError("The options --all and --base cannot be used together.");
         if (Has(All) && Has(Shadow))
             command.AddError("The options --all and --shadow cannot be used together.");
-        if (Has(All) && command.GetResult(Level) is { Implicit: false } level && level.Tokens is [{ Value: ClassLevel }])
-            command.AddError("The options --all and --level class cannot be used together.");
         if (Has(Shadow) && Has(DryRun))
             command.AddError("The options --shadow and --dry-run cannot be used together.");
         if (Has(Head) && !Has(Base))

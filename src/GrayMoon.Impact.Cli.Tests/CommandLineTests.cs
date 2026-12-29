@@ -112,7 +112,7 @@ public sealed class CommandLineTests : IDisposable
         Assert.Equal((0, CliApplication.Version + Environment.NewLine, ""), await cli.RunAsync(["--version"]));
         var help = (await cli.RunAsync(["run", "--help"])).Out;
         Assert.Contains("--timeout", help);
-        Assert.Contains("EXPERIMENTAL", help);
+        Assert.DoesNotContain("--level", help);
     }
 
     private sealed class ClosedGate : IProcessGate

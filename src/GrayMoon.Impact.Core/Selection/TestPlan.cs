@@ -14,23 +14,7 @@ public static class ReasonCodes
     public const string HistoricalOwnershipUnknown = "historical-ownership-unknown";
     public const string OwnerOutsideScope = "owner-outside-scope";
 
-    // Why the class level keeps a whole project.
-    public const string NoProviderTests = "no-provider-tests";
-    public const string ProviderError = "provider-error";
-    public const string ProviderVersion = "provider-version";
-    public const string IndexNotUsable = "index-not-usable";
-    public const string IndexIncomplete = "index-incomplete";
-    public const string FileOverLimit = "file-over-limit";
-    public const string FileDeleted = "file-deleted";
-    public const string NotCSharp = "not-csharp";
-    public const string PartialType = "partial-type";
-    public const string SupportFileChanged = "support-file-changed";
-    public const string SupportFileAffected = "support-file-affected";
-    public const string ClassNotCertain = "class-not-certain";
-    public const string MtpProject = "mtp-project";
-    public const string TooManyFiles = "too-many-files";
-    public const string PathNotSupported = "path-not-supported";
-    public const string FilterTooLong = "filter-too-long";
+
 }
 
 /// <summary>What the rules say about one changed file.</summary>
@@ -70,12 +54,4 @@ public sealed record TestPlan(
     bool IsFullSuite,
     IReadOnlyList<SelectionReason> FullSuiteReasons,
     IReadOnlyList<Project> Projects,
-    IReadOnlyList<FileDecision> Files)
-{
-    /// <summary>Null at the project level.</summary>
-    public ClassPlan? Classes { get; init; }
-
-    /// <summary>The classes to start in the project, or null for the whole project.</summary>
-    public IReadOnlyList<string>? ClassesOf(string project) =>
-        Classes?.Decisions.FirstOrDefault(decision => decision.Project == project)?.Classes;
-}
+    IReadOnlyList<FileDecision> Files);

@@ -24,11 +24,6 @@ public sealed record AnalysisRequest(string Folder)
     /// <summary>False in "analyze", which starts no restore and does not update the provider index.</summary>
     public bool AllowChanges { get; init; }
 
-    /// <summary>Removes test classes from the selected projects. This is experimental and needs CodeGraph.</summary>
-    public bool ClassLevel { get; init; }
-
-    /// <summary>The value of PATH, where the class level finds CodeGraph.</summary>
-    public string? SearchPath { get; init; }
 }
 
 /// <param name="Root">The full path of the root of the working tree.</param>
@@ -68,7 +63,6 @@ public sealed class ImpactAnalyzer(IProcessGate gate)
             return Create(git.Root, null, graph, new ProjectSelector(graph).SelectAll([], []));
         }
 
-        var indexUpdated = false;
         for (var analysis = 1; ; analysis++)
         {
             var before = await ReadStateAsync(git, request.Comparison, cancellationToken).ConfigureAwait(false);
@@ -77,13 +71,7 @@ public sealed class ImpactAnalyzer(IProcessGate gate)
 
             var graph = await ReadProjectsAsync(git, request, cancellationToken).ConfigureAwait(false);
             var selector = new ProjectSelector(graph);
-            var classes = new ClassAnalyzer(gate, request.SearchPath, git.Root, graph);
             var plan = selector.Select(before.Changes);
-            if (request.ClassLevel)
-            {
-                plan = plan with { Classes = await classes.SelectAsync(plan, request.AllowChanges, cancellationToken).ConfigureAwait(false) };
-                plan = plan with { Classes = plan.Classes with { IndexUpdated = indexUpdated |= plan.Classes.IndexUpdated } };
-            }
 
             var after = await ReadStateAsync(git, request.Comparison, cancellationToken).ConfigureAwait(false);
             if (before.IsSameAs(after))

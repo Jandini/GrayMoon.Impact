@@ -41,7 +41,7 @@ internal static class ReportText
         {
             yield return new("");
             yield return new($"Plan: {report.Projects.Count} of {report.ProjectScope!.TestProjects} test projects", LineStyle.Heading);
-            foreach (var line in report.ClassLevel is { } level ? Classes(level, verbose) : report.Projects.Select(project => new ReportLine($"  {project}")))
+            foreach (var line in report.Projects.Select(project => new ReportLine($"  {project}")))
                 yield return line;
         }
 
@@ -75,33 +75,12 @@ internal static class ReportText
             yield return new("Target: working tree");
         }
 
-        yield return new($"Level:  {report.Level}{(report.ClassLevel is null ? "" : " (experimental)")}");
-        if (report.ClassLevel is { } level)
-        {
-            yield return new("        This level can miss an affected test without a sign. Run the full suite before a merge.", LineStyle.Warning);
-            if (report.Provider is not null)
-                yield return new($"Index:  {report.Provider}{(level.IndexUpdated ? ". The command updated the provider index" : "")}");
-            if (level.Message is not null)
-                yield return new($"        No class selection: {level.Message}", LineStyle.Warning);
-        }
+        yield return new($"Level:  {report.Level}");
 
         if (report.ProjectScope is { } scope)
         {
             var solution = scope.Solution is null ? "" : $" of {scope.Solution}, and {scope.OtherProjects} other projects that are not in it";
             yield return new($"Scope:  {scope.Projects} projects with {scope.TestProjects} test projects{solution}");
-        }
-    }
-
-    private static IEnumerable<ReportLine> Classes(ClassLevelDocument level, bool verbose)
-    {
-        foreach (var project in level.Projects)
-        {
-            var reason = project.Reason is null ? "" : $" ({project.Reason}{(project.ReasonPath is null ? "" : $": {project.ReasonPath}")})";
-            yield return new($"  {project.Project}: {(project.Classes is null ? $"whole project{reason}" : $"{project.Classes.Count} classes")}");
-            if (!verbose)
-                continue;
-            foreach (var name in project.Classes ?? [])
-                yield return new($"    {name}", LineStyle.Dim);
         }
     }
 
@@ -169,9 +148,8 @@ internal static class ReportText
             yield break;
 
         var failed = execution.Projects.SelectMany(project => project.FailedTests).ToList();
-        var unknown = failed.Count(test => test.Verdict == "unknown");
         yield return new("");
-        yield return new($"Shadow run: {failed.Count} failed tests: {failed.Count - missed.Count - unknown} included, {missed.Count} missed, {unknown} unknown", LineStyle.Heading);
+        yield return new($"Shadow run: {failed.Count} failed tests: {failed.Count - missed.Count} included, {missed.Count} missed", LineStyle.Heading);
         foreach (var test in missed)
             yield return new($"  MISSED {test.Project}: {test.Name}", LineStyle.Bad);
         foreach (var project in execution.Projects.Where(project => !project.InPlan && project.Status is not ("passed" or "testsFailed")))

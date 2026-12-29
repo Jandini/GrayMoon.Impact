@@ -41,7 +41,7 @@ public sealed class ResultFileTests : IDisposable
     {
         var project = new Project("t/T.csproj", new HashSet<string>(), [], true, false);
 
-        var run = await new TestRunner(new AnswerGate(exitCode, file)).RunAsync(_folder.Path, project, null, null, null, default);
+        var run = await new TestRunner(new AnswerGate(exitCode, file)).RunAsync(_folder.Path, project, null, null, default);
 
         Assert.Equal(status, run.Status);
     }
