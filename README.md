@@ -163,7 +163,7 @@ A new CodeGraph index can take longer than the tests. For `--level class` in CI 
 
 ## Platforms
 
-The workflow `Build` builds and tests the tool on Windows, Linux and macOS. It has not run yet, so no platform is confirmed.
+The workflow `Build` builds and tests the tool on Windows, Linux and macOS. All tests pass on the three GitHub runners `windows-latest`, `ubuntu-latest` and `macos-latest`.
 
 ## Build
 
