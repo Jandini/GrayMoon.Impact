@@ -16,7 +16,10 @@ internal sealed class AssemblyImpact
     internal sealed record Snapshot(
         Dictionary<string, string> Bodies, Dictionary<string, string> Shapes,
         Dictionary<string, HashSet<string>> Reverse, Dictionary<string, Test> Tests,
-        HashSet<string> Uncertain, Dictionary<string, string> OtherFiles);
+        HashSet<string> Uncertain, Dictionary<string, string> OtherFiles)
+    {
+        public HashSet<string> ResourceReaders { get; init; } = new(StringComparer.Ordinal);
+    }
 
     internal sealed record Selection(IReadOnlyList<Test> Tests, int ChangedMethods, int WidenedMethods);
 
@@ -63,6 +66,7 @@ internal sealed class AssemblyImpact
             var reverse = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
             var tests = new Dictionary<string, Test>(StringComparer.Ordinal);
             var uncertain = new HashSet<string>(StringComparer.Ordinal);
+            var resourceReaders = new HashSet<string>(StringComparer.Ordinal);
 
             void Edge(string dependency, string consumer)
             {
@@ -111,6 +115,8 @@ internal sealed class AssemblyImpact
                             if (instruction.OpCode.Code is Code.Callvirt or Code.Ldvirtftn)
                                 Edge(Slot(open.Name, open.Parameters.Count), key);
 
+                            if (ResourceBoundary(declaring.FullName))
+                                resourceReaders.Add(key);
                             if (DynamicBoundary(declaring.FullName, open.Name))
                                 uncertain.Add(key);
                             break;
@@ -237,11 +243,10 @@ internal sealed class AssemblyImpact
                 var relative = RepoPath.FromFull(folder, path)!;
                 if (!relative.Contains('/') && projectFiles.Contains(relative)) continue;
                 if (Path.GetExtension(path).Equals(".pdb", StringComparison.OrdinalIgnoreCase)) continue;
-                if (Path.GetExtension(path).Equals(".xml", StringComparison.OrdinalIgnoreCase)) continue;
                 other.Add(relative, FileHash(path));
             }
 
-            return new Snapshot(bodies, shapes, reverse, tests, uncertain, other);
+            return new Snapshot(bodies, shapes, reverse, tests, uncertain, other) { ResourceReaders = resourceReaders };
         }
         finally
         {
@@ -249,7 +254,7 @@ internal sealed class AssemblyImpact
         }
     }
 
-    internal static Selection? Compare(Snapshot baseline, Snapshot current)
+    internal static Selection? Compare(Snapshot baseline, Snapshot current, bool resourceChange = false)
     {
         static bool Same(Dictionary<string, string> a, Dictionary<string, string> b) =>
             a.Count == b.Count && a.All(pair => b.TryGetValue(pair.Key, out var value) && value == pair.Value);
@@ -260,13 +265,13 @@ internal sealed class AssemblyImpact
             return null;
 
         var changed = current.Bodies.Where(pair => baseline.Bodies[pair.Key] != pair.Value).Select(pair => pair.Key).ToArray();
-        if (changed.Length == 0) return null; // source-reading tests and unmodeled inputs can observe the edit
+        if (changed.Length == 0 && !resourceChange) return null; // source-reading tests and unmodeled inputs can observe the edit
 
         var selected = new HashSet<string>(StringComparer.Ordinal);
         void Walk(Snapshot snapshot)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            var queue = new Queue<string>(changed.Concat(snapshot.Uncertain));
+            var queue = new Queue<string>(changed.Concat(snapshot.Uncertain).Concat(resourceChange ? snapshot.ResourceReaders : []));
             while (queue.TryDequeue(out var node))
             {
                 if (!seen.Add(node)) continue;
@@ -279,11 +284,23 @@ internal sealed class AssemblyImpact
         Walk(baseline);
         Walk(current);
 
+        if (resourceChange && baseline.ResourceReaders.Count == 0 && current.ResourceReaders.Count == 0) return null;
+
         return new Selection(current.Tests.Values.Where(test => selected.Contains(test.Name))
             .OrderBy(test => test.Name, StringComparer.Ordinal).ToArray(), changed.Length, current.Uncertain.Count);
     }
 
+    private static bool ResourceBoundary(string type) =>
+        type.StartsWith("System.IO.", StringComparison.Ordinal) ||
+        type.StartsWith("System.Resources.", StringComparison.Ordinal) ||
+        type.StartsWith("Microsoft.Extensions.FileProviders.", StringComparison.Ordinal) ||
+        type.StartsWith("Microsoft.Extensions.Configuration.", StringComparison.Ordinal) ||
+        type.StartsWith("Jint.", StringComparison.Ordinal) ||
+        type.StartsWith("System.Diagnostics.Process", StringComparison.Ordinal) ||
+        type == "System.Reflection.Assembly";
+
     private static bool DynamicBoundary(string type, string method) =>
+        ResourceBoundary(type) ||
         type.StartsWith("System.Reflection.", StringComparison.Ordinal) ||
         type == "System.Activator" || type == "System.Delegate" && method == "DynamicInvoke" ||
         type == "System.Type" && (method.StartsWith("Get", StringComparison.Ordinal) || method == "InvokeMember") ||
@@ -295,6 +312,10 @@ internal sealed class AssemblyImpact
         type.StartsWith("System.Xml.Serialization.", StringComparison.Ordinal) ||
         type.StartsWith("System.Runtime.CompilerServices.CallSite", StringComparison.Ordinal) ||
         type.StartsWith("Microsoft.Extensions.DependencyInjection.", StringComparison.Ordinal) ||
+        type == "System.IServiceProvider" ||
+        type.StartsWith("System.ComponentModel.TypeDescriptor", StringComparison.Ordinal) ||
+        type.StartsWith("System.Runtime.InteropServices.", StringComparison.Ordinal) ||
+        type.StartsWith("Newtonsoft.Json.", StringComparison.Ordinal) ||
         type.StartsWith("System.Linq.Expressions.", StringComparison.Ordinal) && method == "Compile";
 
     private static int TestKind(MethodDefinition method)

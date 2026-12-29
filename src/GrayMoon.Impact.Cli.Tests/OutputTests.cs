@@ -118,7 +118,7 @@ public sealed partial class OutputTests
         var root = JsonDocument.Parse(Render(OutputFormat.Json)).RootElement;
 
         Assert.Equal(
-            ["schemaVersion", "toolVersion", "command", "outcome", "exitCode", "level", "comparison", "projectScope", "changedFiles", "fullSuite", "reasons", "projects", "execution", "checks", "diagnostics", "timingsMs"],
+            ["schemaVersion", "toolVersion", "command", "outcome", "exitCode", "level", "comparison", "projectScope", "changedFiles", "fullSuite", "reasons", "projects", "methodSelections", "execution", "checks", "diagnostics", "timingsMs"],
             root.EnumerateObject().Select(property => property.Name));
         Assert.Equal(4, root.GetProperty("exitCode").GetInt32());
         Assert.Equal("buildOrRunnerFailed", root.GetProperty("outcome").GetString());

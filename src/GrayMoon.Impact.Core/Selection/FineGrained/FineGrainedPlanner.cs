@@ -29,10 +29,10 @@ internal sealed class FineGrainedPlanner(IProcessGate gate)
             return Finish();
         }
 
-        // The first executable slice is intentionally conservative: non-C# changes, additions
-        // and deletions need resource/structural analysis before we can narrow them.
+        // Only existing source and supported text resource edits are eligible.
+        var resourceChange = changes.Files.Any(file => IsResource(file.Path));
         if (changes.Files.Any(file => file.Kind != ChangeKind.Modified ||
-            !file.Path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)))
+            !file.Path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && !IsResource(file.Path)))
         {
             Warn("", "Retaining whole-project selection: non-C# or structural file change.");
             return Finish();
@@ -43,6 +43,7 @@ internal sealed class FineGrainedPlanner(IProcessGate gate)
             return Finish();
         }
 
+        var cache = new SnapshotCache(analysis.Root);
         var git = await GitAdapter.OpenAsync(gate, analysis.Root, token).ConfigureAwait(false);
         var fingerprint = await git.ReadFingerprintAsync(changes, token).ConfigureAwait(false);
         var temp = Directory.CreateTempSubdirectory("gm-impact-base-");
@@ -64,14 +65,14 @@ internal sealed class FineGrainedPlanner(IProcessGate gate)
                     if (project.UsesMtp || project.TestFrameworkCount != 1)
                         throw new InvalidDataException("Only single-framework xUnit/VSTest projects are supported.");
                     var closure = Closure(project, analysis.Projects);
-                    var before = await BuildAsync(baseline, project, closure, request.Configuration, token).ConfigureAwait(false);
+                    var before = await BuildAsync(baseline, project, closure, request.Configuration, token, incremental: true).ConfigureAwait(false);
                     var after = await BuildAsync(analysis.Root, project, closure, request.Configuration, token).ConfigureAwait(false);
                     if (before.Framework != after.Framework)
                         throw new InvalidDataException("Baseline and current target frameworks differ.");
 
-                    var oldGraph = AssemblyImpact.Read(before.TestAssembly, before.Assemblies, token);
-                    var newGraph = AssemblyImpact.Read(after.TestAssembly, after.Assemblies, token);
-                    var selected = AssemblyImpact.Compare(oldGraph, newGraph);
+                    var oldGraph = cache.Read(before.TestAssembly, before.Assemblies, token, out var baselineHit);
+                    var newGraph = cache.Read(after.TestAssembly, after.Assemblies, token, out var currentHit);
+                    var selected = AssemblyImpact.Compare(oldGraph, newGraph, resourceChange);
                     if (selected is null)
                         throw new InvalidDataException("No comparable body-only change, or build metadata/resources differ.");
                     if (selected.Tests.Count == 0 || selected.Tests.Count == newGraph.Tests.Count)
@@ -86,6 +87,7 @@ internal sealed class FineGrainedPlanner(IProcessGate gate)
                     filters.Add(project.Path, selection);
                     Warn(project.Path, $"Experimental selection: {selection.Methods.Count}/{selection.DiscoveredMethods} test methods, " +
                         $"{selected.ChangedMethods} changed IL bodies, {selected.WidenedMethods} dynamic-boundary seeds. " +
+                        $"Graph cache: baseline {(baselineHit ? "hit" : "miss")}, current {(currentHit ? "hit" : "miss")}. " +
                         "Not a substitute for the full suite.");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -121,6 +123,9 @@ internal sealed class FineGrainedPlanner(IProcessGate gate)
         }
     }
 
+    private static bool IsResource(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".js" or ".mjs" or ".cjs" or ".css" or ".json" or ".html" or ".txt";
+
     private static IReadOnlyList<Project> Closure(Project project, ProjectGraph graph)
     {
         var byPath = graph.Projects.ToDictionary(p => p.Path, RepoPath.Comparer);
@@ -141,10 +146,11 @@ internal sealed class FineGrainedPlanner(IProcessGate gate)
     private sealed record Build(string TestAssembly, string Framework, IReadOnlyList<string> Assemblies);
 
     private async Task<Build> BuildAsync(string root, Project project, IReadOnlyList<Project> closure,
-        string? configuration, CancellationToken token)
+        string? configuration, CancellationToken token, bool incremental = false)
     {
         var projectPath = RepoPath.ToFull(root, project.Path);
-        List<string> arguments = ["build", projectPath, "--nologo", "--no-incremental"];
+        List<string> arguments = ["build", projectPath, "--nologo"];
+        if (!incremental) arguments.Add("--no-incremental");
         if (configuration is not null) arguments.AddRange(["--configuration", configuration]);
         var build = await gate.RunAsync(DotnetCommand.Create(root, Limit, arguments), token).ConfigureAwait(false);
         if (!build.Succeeded)

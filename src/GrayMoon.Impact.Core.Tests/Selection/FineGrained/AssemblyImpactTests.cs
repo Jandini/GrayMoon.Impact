@@ -59,6 +59,32 @@ public sealed class AssemblyImpactTests
     }
 
     [Fact]
+    public void Resource_change_reaches_readers_even_without_an_IL_change()
+    {
+        var old = Snapshot("same");
+        var current = Snapshot("same");
+        current.ResourceReaders.Add("app!Bridge");
+        var selection = AssemblyImpact.Compare(old, current, resourceChange: true);
+        Assert.NotNull(selection);
+        Assert.Equal("N.T.A", Assert.Single(selection.Tests).Name);
+    }
+
+    [Fact]
+    public void Snapshot_cache_roundtrips_and_rejects_corruption()
+    {
+        using var folder = new GrayMoon.Impact.Core.Tests.Support.TempFolder();
+        var cache = new SnapshotCache(folder.Path, folder.Path);
+        var key = new string('A', 64);
+        cache.TryWrite(key, Snapshot("body"));
+        var result = cache.TryRead(key);
+        Assert.NotNull(result);
+        Assert.Equal("body", result.Bodies["app!Changed"]);
+        Assert.Contains("tests!A", result.Reverse["app!Bridge"]);
+        File.WriteAllText(Path.Combine(folder.Path, key + ".json"), "{}");
+        Assert.Null(cache.TryRead(key));
+    }
+
+    [Fact]
     public void Discovery_must_match_all_methods()
     {
         var current = Snapshot("new");
