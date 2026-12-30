@@ -172,7 +172,7 @@ public static class Probe
             foreach (var (name, files) in Files)
                 foreach (var file in files) writer.WriteLine($"F\t{Encode(name)}\t{Encode(file)}");
             foreach (var (name, paths) in Directories)
-                foreach (var path in paths) writer.WriteLine($"D\t{Encode(name)}\t{Encode(path)}");
+                foreach (var directory in paths) writer.WriteLine($"D\t{Encode(name)}\t{Encode(directory)}");
             foreach (var (name, ids) in Unknown)
                 foreach (var id in ids) writer.WriteLine($"U\t{Encode(name)}\t{id}");
             foreach (var (name, ids) in ResourceUnknown)
