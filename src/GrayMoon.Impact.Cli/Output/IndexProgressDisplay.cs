@@ -14,6 +14,7 @@ internal sealed class IndexProgressDisplay(CliEnvironment environment, IndexProg
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly List<string> _messages = [];
     private IndexRecordingProgress _state = new(IndexRecordingPhase.Discovering);
+    private readonly Dictionary<string, (IndexRecordingProgress State, TimeSpan PhaseStart, TimeSpan? LastCompletion)> _active = new(StringComparer.Ordinal);
     private TimeSpan _phaseStart;
     private TimeSpan _lastPrinted;
     private TimeSpan? _lastCaseCompletion;
@@ -84,6 +85,20 @@ internal sealed class IndexProgressDisplay(CliEnvironment environment, IndexProg
                 state.CasesCompleted != _state.CasesCompleted)
                 _lastCaseCompletion = _clock.Elapsed;
             _state = state;
+            if (state.Project is { } project)
+            {
+                if (state.Phase is IndexRecordingPhase.ProjectCompleted or IndexRecordingPhase.ProjectFailed or IndexRecordingPhase.ProjectResumed)
+                    _active.Remove(project);
+                else
+                {
+                    var now = _clock.Elapsed;
+                    var old = _active.GetValueOrDefault(project);
+                    var samePhase = old.State?.Phase == state.Phase;
+                    var last = samePhase ? old.LastCompletion : null;
+                    if (state.CasesCompleted > 0 && state.CasesCompleted != old.State?.CasesCompleted) last = now;
+                    _active[project] = (state, samePhase ? old.PhaseStart : now, last);
+                }
+            }
             if (plain && changed)
                 Print();
         }
@@ -104,6 +119,14 @@ internal sealed class IndexProgressDisplay(CliEnvironment environment, IndexProg
     private string RenderCurrent()
     {
         var elapsed = _clock.Elapsed;
+        if (_active.Count > 0)
+        {
+            var lines = _active.Values.OrderBy(p => p.State.ProjectNumber).Select(p =>
+                Render(p.State with { RecordedProjects = _state.RecordedProjects, FailedProjects = _state.FailedProjects,
+                    RecordedMethods = _state.RecordedMethods }, elapsed, elapsed - p.PhaseStart,
+                    p.LastCompletion is { } completion ? elapsed - completion : null));
+            return string.Join("\n", lines);
+        }
         return Render(_state, elapsed, elapsed - _phaseStart, _lastCaseCompletion is { } completed ? elapsed - completed : null);
     }
 
@@ -121,6 +144,7 @@ internal sealed class IndexProgressDisplay(CliEnvironment environment, IndexProg
             IndexRecordingPhase.RecordingTests => "Recording tests",
             IndexRecordingPhase.Reconciling => "Reconciling test identities and dependencies",
             IndexRecordingPhase.ProjectCompleted => "Project recorded",
+            IndexRecordingPhase.ProjectResumed => "Project restored from checkpoint",
             IndexRecordingPhase.ProjectFailed => "Project recording failed",
             IndexRecordingPhase.Validating => "Validating unchanged repository inputs",
             IndexRecordingPhase.WritingIndex => "Writing compact index",
@@ -140,6 +164,8 @@ internal sealed class IndexProgressDisplay(CliEnvironment environment, IndexProg
             text += state.CasesCompleted is { } completed
                 ? $" | {completed:N0} test cases completed (collector events), {state.CasesStarted ?? 0:N0} started"
                 : " | waiting for test collector";
+        if (state.Phase == IndexRecordingPhase.RecordingTests && state.CurrentTest is { Length: > 0 } name)
+            text += $"\nLast reported active test: {TextCleaner.Clean(name)}";
         if (state.Phase == IndexRecordingPhase.RecordingTests && sinceLastCompletion is { } since)
             text += $" | last completion {Duration(since)} ago";
         return text;

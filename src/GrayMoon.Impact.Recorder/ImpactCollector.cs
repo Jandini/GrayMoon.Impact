@@ -24,7 +24,7 @@ public sealed class ImpactCollector : InProcDataCollection
         if (testCaseStartArgs.TestCase is { } test)
             Probe.Start(test.Id, test.FullyQualifiedName);
         else Probe.Start(Guid.Empty, "");
-        _progress?.StartCase();
+        _progress?.StartCase(testCaseStartArgs.TestCase?.FullyQualifiedName ?? "");
     }
 
     public void TestCaseEnd(TestCaseEndArgs testCaseEndArgs)

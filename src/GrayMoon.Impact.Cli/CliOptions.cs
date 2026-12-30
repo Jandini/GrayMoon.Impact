@@ -47,6 +47,10 @@ internal sealed class CliOptions
         return IndexProgressMode.Auto;
     }
 
+    public Option<bool> Resume { get; } = new("--resume") { Description = "Reuse complete project checkpoints for the same clean recording inputs. External test data must be unchanged." };
+
+    public Option<int> Jobs { get; } = new("--jobs") { Description = "Maximum concurrent disjoint project recordings (1–16). Opt in only for externally isolated test suites.", DefaultValueFactory = _ => 1 };
+
     public Option<bool> NoProgress { get; } = new("--no-progress") { Description = "Disable live recording progress (same as --progress none)." };
 
     public Option<bool> Quiet { get; } = new("--quiet", "-q") { Description = "Show only the comparison, the reasons, the warnings, the failures and the result." };
@@ -77,6 +81,9 @@ internal sealed class CliOptions
     private void Validate(CommandResult command)
     {
         bool Has(Option option) => command.GetResult(option) is { Implicit: false };
+
+        if (Has(Jobs) && command.GetValue(Jobs) is < 1 or > 16)
+            command.AddError("--jobs must be between 1 and 16.");
 
         if (Has(All) && Has(Base))
             command.AddError("The options --all and --base cannot be used together.");

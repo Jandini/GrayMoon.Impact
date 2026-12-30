@@ -12,6 +12,7 @@ public enum IndexRecordingPhase
     RecordingTests,
     Reconciling,
     ProjectCompleted,
+    ProjectResumed,
     ProjectFailed,
     Validating,
     WritingIndex,
@@ -29,4 +30,6 @@ public sealed record IndexRecordingProgress(IndexRecordingPhase Phase)
     public int? CasesStarted { get; init; }
     public int? CasesCompleted { get; init; }
     public string? Detail { get; init; }
+    public string? CurrentTest { get; init; }
+    public int ActiveProjects { get; init; }
 }

@@ -84,6 +84,26 @@ Progress is written to stderr. Recording phase timings and the overall elapsed
 time are displayed in seconds, minutes and hours; JSON run reports retain numeric
 millisecond timings. The final stdout summary and index path are unchanged. This is diagnostic telemetry only, not a change to the index format.
 
+Successful projects are checkpointed locally after validation. An interrupted or
+failed recording leaves the previously published index unchanged. To resume the
+same clean checkout, configuration, commit and tool/SDK identity:
+
+```powershell
+gm-impact index --resume --timeout 90m
+gm-impact index --resume --jobs 2
+```
+
+A normal index starts fresh. Each build and instrumented test execution has a
+two-hour default limit, configurable with `--timeout`. Resume is explicit:
+ignored files, external datasets, environment settings and floating dependency
+versions must also remain unchanged; use a fresh index if any changed.
+Parallel recording is opt-in, limited to disjoint compilation closures (1–16
+jobs), with separate testhosts and private woven outputs. Shared mutable external
+resources, custom shared output paths and machine-wide state are not inferred;
+only enable parallelism for suites known to be isolated. Overlapping project
+closures are recorded sequentially. Progress includes the last reported active
+test, sampled once per second. No recording-format change.
+
 Indexing builds and weaves private copies of net10.0 xUnit/VSTest test outputs,
 records test-to-source-file and supported file-access dependencies, and writes
 a local, checkout/configuration-specific index. The indexed fast path uses Git

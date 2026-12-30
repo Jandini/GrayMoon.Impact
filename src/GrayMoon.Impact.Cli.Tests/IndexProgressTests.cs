@@ -15,7 +15,7 @@ public sealed class IndexProgressTests
         var state = new IndexRecordingProgress(IndexRecordingPhase.RecordingTests)
         {
             Project = "src/Tests[1].csproj", ProjectCount = 3, ProjectNumber = 2,
-            RecordedProjects = 1, RecordedMethods = 120, CasesStarted = 51, CasesCompleted = 50,
+            RecordedProjects = 1, RecordedMethods = 120, CasesStarted = 51, CasesCompleted = 50, CurrentTest = "Demo.Tests.Slow",
         };
         var text = IndexProgressDisplay.Render(state, TimeSpan.FromSeconds(120), TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(4));
         Assert.Contains("1/3 projects processed", text);
@@ -23,6 +23,7 @@ public sealed class IndexProgressTests
         Assert.Contains("50 test cases completed (collector events)", text);
         Assert.Contains("00:02:00", text);
         Assert.Contains("last completion 00:00:04 ago", text);
+        Assert.Contains("Last reported active test: Demo.Tests.Slow", text);
         Assert.DoesNotContain("%", text);
         Assert.DoesNotContain("ETA", text);
     }

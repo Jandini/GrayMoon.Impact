@@ -13,7 +13,20 @@ public sealed class RecordingProgressReaderTests
         try
         {
             File.WriteAllText(path, text);
-            Assert.Equal((started, completed), RecordingProgressReader.Read(path)!.Value);
+            Assert.Equal((started, completed, (string?)null), RecordingProgressReader.Read(path)!.Value);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void Reads_current_test_identity()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var name = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("Demo.Tests.Slow"));
+            File.WriteAllText(path, "3\t2\t" + name);
+            Assert.Equal((3, 2, "Demo.Tests.Slow"), RecordingProgressReader.Read(path)!.Value);
         }
         finally { File.Delete(path); }
     }
@@ -24,6 +37,7 @@ public sealed class RecordingProgressReaderTests
     [InlineData("-1\t0")]
     [InlineData("3\t")]
     [InlineData("3\t2\t1")]
+    [InlineData("3\t2\tinvalid-base64")]
     public void Ignores_unusable_snapshots(string text)
     {
         var path = Path.GetTempFileName();

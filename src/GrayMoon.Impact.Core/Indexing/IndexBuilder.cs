@@ -16,8 +16,11 @@ public sealed record IndexBuildResult(string Path, int Projects, int Recorded, i
 public sealed class IndexBuilder(IProcessGate gate)
 {
     public async Task<IndexBuildResult> BuildAsync(string folder, string configuration, Action<string>? progress,
-        CancellationToken token, Action<IndexRecordingProgress>? observe = null)
+        CancellationToken token, Action<IndexRecordingProgress>? observe = null, IndexRecordingOptions? options = null)
     {
+        options ??= new IndexRecordingOptions();
+        if (options.Jobs is < 1 or > 16 || options.Timeout is { } timeout && timeout <= TimeSpan.Zero)
+            throw new ImpactException(ImpactExitCode.CommandLine, "Jobs must be 1–16 and timeout must be positive.");
         var totalClock = Stopwatch.StartNew();
         observe?.Invoke(new(IndexRecordingPhase.Discovering));
         if (!configuration.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-' or '.'))
@@ -38,56 +41,146 @@ public sealed class IndexBuilder(IProcessGate gate)
         var recorder = Path.Combine(AppContext.BaseDirectory, "GrayMoon.Impact.Recorder.dll");
         if (!File.Exists(recorder))
             throw new ImpactException(ImpactExitCode.Prerequisite, "Managed recording component is missing: " + recorder);
-        var recordedMethods = 0;
+        var projectPaths = projects.Select(p => p.Path).ToArray();
+        var identity = new DependencyIndex(IndexStore.Version, git.Root, before.Comparison.Head, configuration, projectPaths, []);
+        var sdk = await gate.RunAsync(DotnetCommand.Create(git.Root, TimeSpan.FromMinutes(2), "--version"), token).ConfigureAwait(false);
+        if (!sdk.Succeeded) throw new ImpactException(ImpactExitCode.Prerequisite, "Cannot identify the .NET SDK.");
+        using var checkpoint = new RecordingCheckpoint(IndexStore.Location(git.Root, configuration), identity,
+            fingerprint, sdk.Output.Trim(), RecordingCheckpoint.ToolIdentity(recorder));
+        // A plain index command starts a fresh recording; --resume explicitly
+        // accepts saved observations from the same clean input generation.
+        if (options.Resume)
+        {
+            recordings.AddRange(checkpoint.Load());
+            progress?.Invoke($"Resuming {recordings.Count}/{projects.Length} completed project recordings.");
+        }
+        else checkpoint.Clear();
+
+        var recordedMethods = recordings.Sum(p => p.TestCount);
+        using var stateGate = new SemaphoreSlim(1);
+        var active = 0;
+        // All observer calls are serialized. The UI receives fresh aggregate
+        // counts even while several independent testhosts are executing.
+        var progressGate = new object();
+        void Show(IndexRecordingProgress state)
+        {
+            lock (progressGate)
+                observe?.Invoke(state with
+                {
+                    RecordedProjects = recordings.Count, FailedProjects = warnings.Count,
+                    RecordedMethods = recordedMethods, ActiveProjects = active,
+                });
+        }
+        void Message(string message) { lock (progressGate) progress?.Invoke(message); }
+
+        async Task CheckInputsAsync()
+        {
+            var current = await git.ReadChangeSetAsync(new ComparisonRequest(), token).ConfigureAwait(false);
+            if (current.Comparison != before.Comparison || current.Files.Count != 0 ||
+                await git.ReadFingerprintAsync(current, token).ConfigureAwait(false) != fingerprint)
+                throw new ImpactException(ImpactExitCode.Analysis, "Repository inputs changed during recording; index was not updated.");
+        }
+
+        var pending = new List<(Project Project, int Number, IReadOnlyList<Project> Closure)>();
         for (var number = 0; number < projects.Length; number++)
         {
             var project = projects[number];
+            token.ThrowIfCancellationRequested();
             var state = new IndexRecordingProgress(IndexRecordingPhase.Building)
             {
                 Project = project.Path, ProjectNumber = number + 1, ProjectCount = projects.Length,
-                RecordedProjects = recordings.Count, FailedProjects = warnings.Count, RecordedMethods = recordedMethods,
             };
-            token.ThrowIfCancellationRequested();
-            progress?.Invoke("Recording " + project.Path);
+            if (recordings.Any(p => RepoPath.Comparer.Equals(p.Project, project.Path)))
+            {
+                Message("Reusing checkpoint " + project.Path);
+                Show(state with { Phase = IndexRecordingPhase.ProjectResumed });
+                continue;
+            }
             try
             {
-                observe?.Invoke(state);
                 if (project.UsesMtp || project.TestFrameworkCount != 1)
                     throw new InvalidDataException("Only single-target xUnit/VSTest is supported.");
-                var closure = Closure(project, graph);
-                var recorded = await RecordAsync(git.Root, configuration, project, closure, recorder, progress,
-                    token, state, observe).ConfigureAwait(false);
-                recordings.Add(recorded);
-                recordedMethods += recorded.TestCount;
-                observe?.Invoke(state with
-                {
-                    Phase = IndexRecordingPhase.ProjectCompleted, RecordedProjects = recordings.Count,
-                    RecordedMethods = recordedMethods, Detail = $"{recorded.TestCount:N0} test methods recorded",
-                });
+                pending.Add((project, number + 1, Closure(project, graph)));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 warnings.Add(project.Path + ": " + ex.Message);
-                progress?.Invoke(warnings[^1]);
-                observe?.Invoke(state with { Phase = IndexRecordingPhase.ProjectFailed, FailedProjects = warnings.Count });
+                Message(warnings[^1]);
+                Show(state with { Phase = IndexRecordingPhase.ProjectFailed });
             }
         }
+
+        async Task RecordOneAsync((Project Project, int Number, IReadOnlyList<Project> Closure) item)
+        {
+            token.ThrowIfCancellationRequested();
+            var state = new IndexRecordingProgress(IndexRecordingPhase.Building)
+            {
+                Project = item.Project.Path, ProjectNumber = item.Number, ProjectCount = projects.Length,
+            };
+            lock (progressGate) active++;
+            try
+            {
+                Message("Recording " + item.Project.Path);
+                Show(state);
+                var recorded = await RecordAsync(git.Root, configuration, item.Project, item.Closure, recorder,
+                    Message, token, state, observe is null ? null : Show, options.Timeout).ConfigureAwait(false);
+                // Serialize checkpoint validation and publication; never save a
+                // failed/incomplete recording or a changed tracked checkout.
+                await stateGate.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    await CheckInputsAsync().ConfigureAwait(false);
+                    lock (progressGate)
+                    {
+                        var next = recordings.Append(recorded).ToArray();
+                        checkpoint.Save(next);
+                        recordings.Add(recorded);
+                        recordedMethods += recorded.TestCount;
+                    }
+                    Message("Checkpoint saved: " + item.Project.Path);
+                    Show(state with { Phase = IndexRecordingPhase.ProjectCompleted,
+                        Detail = $"{recorded.TestCount:N0} test methods recorded" });
+                }
+                finally { stateGate.Release(); }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                var warning = item.Project.Path + ": " + ex.Message;
+                lock (progressGate) warnings.Add(warning);
+                Message(warning);
+                Show(state with { Phase = IndexRecordingPhase.ProjectFailed });
+            }
+            finally { lock (progressGate) active--; }
+        }
+
+        if (options.Jobs > 1)
+            Message($"Parallel recording enabled (up to {options.Jobs} disjoint project closures). " +
+                "Only use this for suites that do not share mutable external resources.");
+        foreach (var batch in RecordingBatches.Create(pending, options.Jobs))
+        {
+            token.ThrowIfCancellationRequested();
+            await Task.WhenAll(batch.Select(RecordOneAsync)).ConfigureAwait(false);
+        }
+        token.ThrowIfCancellationRequested();
+        await CheckInputsAsync().ConfigureAwait(false);
         var final = new IndexRecordingProgress(IndexRecordingPhase.Validating)
         {
             ProjectCount = projects.Length, RecordedProjects = recordings.Count,
             FailedProjects = warnings.Count, RecordedMethods = recordedMethods,
         };
         observe?.Invoke(final);
-        var after = await git.ReadChangeSetAsync(new ComparisonRequest(), token).ConfigureAwait(false);
-        if (after.Comparison != before.Comparison || after.Files.Count != 0 ||
-            await git.ReadFingerprintAsync(after, token).ConfigureAwait(false) != fingerprint)
-            throw new ImpactException(ImpactExitCode.Analysis, "Repository inputs changed during recording; index was not updated.");
-        if (recordings.Count == 0)
-            throw new ImpactException(ImpactExitCode.Analysis, "No complete project recordings; index was not updated. " + string.Join("\n", warnings));
+        if (recordings.Count != projects.Length || recordings.Count == 0)
+        {
+            progress?.Invoke($"Recording incomplete: {recordings.Count}/{projects.Length} projects. " +
+                "Published index unchanged. Use gm-impact index --resume to retry.");
+            throw new ImpactException(ImpactExitCode.Analysis, "No complete index was published. " + string.Join("\n", warnings));
+        }
         var index = new DependencyIndex(IndexStore.Version, git.Root, before.Comparison.Head, configuration,
             projects.Select(p => p.Path).ToArray(), recordings.ToArray());
         observe?.Invoke(final with { Phase = IndexRecordingPhase.WritingIndex });
+        token.ThrowIfCancellationRequested();
         IndexStore.Write(index);
+        checkpoint.Clear();
         observe?.Invoke(final with { Phase = IndexRecordingPhase.Completed });
         progress?.Invoke($"Recording finished: {recordings.Count}/{projects.Length} projects, " +
             $"{recordedMethods:N0} test methods; elapsed {RecordingDuration.Format(totalClock.ElapsedMilliseconds)}.");
@@ -116,11 +209,12 @@ public sealed class IndexBuilder(IProcessGate gate)
 
     private async Task<RecordedProject> RecordAsync(string root, string configuration, Project project,
         IReadOnlyList<Project> closure, string recorder, Action<string>? progress, CancellationToken token,
-        IndexRecordingProgress state, Action<IndexRecordingProgress>? observe)
+        IndexRecordingProgress state, Action<IndexRecordingProgress>? observe, TimeSpan? timeout)
     {
         var clock = Stopwatch.StartNew();
-        var result = await gate.RunAsync(DotnetCommand.Create(root, null, "build", RepoPath.ToFull(root, project.Path),
+        var result = await gate.RunAsync(DotnetCommand.Create(root, timeout, "build", RepoPath.ToFull(root, project.Path),
             "--configuration", configuration, "--no-incremental", "--nologo"), token).ConfigureAwait(false);
+        if (result.TimedOut) throw new InvalidDataException("Build timed out after " + RecordingDuration.Format((long)timeout!.Value.TotalMilliseconds) + ".");
         if (!result.Succeeded) throw new InvalidDataException("Build failed: " + DotnetCommand.LastLines(result));
         var buildMs = clock.ElapsedMilliseconds;
         observe?.Invoke(state with { Phase = IndexRecordingPhase.EvaluatingOutputs });
@@ -181,7 +275,7 @@ public sealed class IndexBuilder(IProcessGate gate)
                 new XElement("xUnit", new XElement("ParallelizeTestCollections", false), new XElement("ParallelizeAssembly", false)),
                 new XElement("InProcDataCollectionRunSettings", new XElement("InProcDataCollectors", collector)))).Save(settings);
             var record = Path.Combine(staging, "impact-record.txt");
-            var request = DotnetCommand.Create(root, null, "vstest", Path.Combine(staging, Path.GetFileName(outputs[0])),
+            var request = DotnetCommand.Create(root, timeout, "vstest", Path.Combine(staging, Path.GetFileName(outputs[0])),
                 "/Settings:" + settings, "/TestAdapterPath:" + staging, "/ResultsDirectory:" + staging,
                 "/Logger:trx;LogFileName=impact-record.trx");
             var progressPath = Path.Combine(staging, "impact-progress.txt");
@@ -196,14 +290,14 @@ public sealed class IndexBuilder(IProcessGate gate)
             var execution = gate.RunAsync(request with { Environment = environment, OutputLimit = 16 * 1024 * 1024 }, token);
             if (observe is not null)
             {
-                (int Started, int Completed)? last = null;
+                (int Started, int Completed, string? CurrentTest)? last = null;
                 void Update()
                 {
                     var snapshot = RecordingProgressReader.Read(progressPath);
                     if (snapshot is not { } counts || snapshot == last) return;
                     if (last is { } previous && (counts.Started < previous.Started || counts.Completed < previous.Completed)) return;
                     last = counts;
-                    observe(testState with { CasesStarted = counts.Started, CasesCompleted = counts.Completed });
+                    observe(testState with { CasesStarted = counts.Started, CasesCompleted = counts.Completed, CurrentTest = counts.CurrentTest });
                 }
                 while (await Task.WhenAny(execution, Task.Delay(1000, CancellationToken.None)).ConfigureAwait(false) != execution)
                     Update();
@@ -215,6 +309,7 @@ public sealed class IndexBuilder(IProcessGate gate)
             observe?.Invoke(state with { Phase = IndexRecordingPhase.Reconciling });
             try
             {
+                if (run.TimedOut) throw new InvalidDataException("Instrumented tests timed out after " + RecordingDuration.Format((long)timeout!.Value.TotalMilliseconds) + ".");
                 if (!run.Succeeded) throw new InvalidDataException("Instrumented tests failed: " + DotnetCommand.LastLines(run, 40));
                 RecordedProject recorded;
                 var diagnostics = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_DIAGNOSTICS"));

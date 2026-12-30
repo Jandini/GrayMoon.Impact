@@ -78,7 +78,8 @@ internal sealed class CliApplication(CliEnvironment environment)
         doctor.SetAction(ExamineAsync);
         root.Subcommands.Add(doctor);
         var index = new Command("index", "Build and record a dependency index using isolated woven assemblies. Requires a clean checkout.");
-        _options.AddTo(index, _options.Path, _options.Configuration, _options.IndexProgress, _options.NoProgress, _options.NoColor);
+        _options.AddTo(index, _options.Path, _options.Configuration, _options.IndexProgress, _options.NoProgress, _options.NoColor,
+            _options.Resume, _options.Jobs, _options.Timeout);
         index.SetAction(IndexAsync);
         root.Subcommands.Add(index);
         var status = new Command("status", "Show the local recorded dependency index and its baseline.");
@@ -124,7 +125,11 @@ internal sealed class CliApplication(CliEnvironment environment)
                 result.GetValue(_options.NoColor) || environment.NoColor);
             var recorded = await display.TrackAsync((message, observe) => new IndexBuilder(environment.Gate).BuildAsync(
                 FullPath(result.GetValue(_options.Path) ?? "."), result.GetValue(_options.Configuration) ?? "Debug",
-                message, token, observe)).ConfigureAwait(false);
+                message, token, observe, new IndexRecordingOptions
+                {
+                    Resume = result.GetValue(_options.Resume), Jobs = result.GetValue(_options.Jobs),
+                    Timeout = result.GetValue(_options.Timeout) ?? TimeSpan.FromHours(2),
+                })).ConfigureAwait(false);
             environment.Out.WriteLine($"Recorded {recorded.Tests} test methods in {recorded.Recorded}/{recorded.Projects} projects.");
             environment.Out.WriteLine(recorded.Path);
             return recorded.Recorded == recorded.Projects ? 0 : (int)ImpactExitCode.Analysis;

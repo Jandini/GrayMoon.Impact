@@ -116,6 +116,10 @@ public sealed class CommandLineTests : IDisposable
         var indexHelp = (await cli.RunAsync(["index", "--help"])).Out;
         Assert.Contains("--progress", indexHelp);
         Assert.Contains("--no-progress", indexHelp);
+        Assert.Contains("--resume", indexHelp);
+        Assert.Contains("--timeout", indexHelp);
+        Assert.Contains("--jobs", indexHelp);
+        Assert.Equal(2, (await cli.RunAsync(["index", "--jobs", "0"])).ExitCode);
         var invalid = await cli.RunAsync(["index", "--progress", "unknown"]);
         Assert.Equal(2, invalid.ExitCode);
         Assert.Empty(invalid.Out);
