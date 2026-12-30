@@ -139,3 +139,108 @@ The real class benchmark changes the operand order in
 WorkspaceRepositoryLinkListQueryService.GetPageAsync in a disposable GrayMoon
 checkout. Impact executes its selected plan and preserves actual TRX rows and
 the JSON report; the diff is restored. It does not push GrayMoon changes.
+
+## Ultimate goal: continuously maintained differential recording (accepted direction)
+
+Full recording is bootstrap/recovery, not a normal development operation.
+The ultimate workflow is one incremental operation: select affected tests,
+execute them with recording enabled, reconcile their actual results, and
+synchronize the compact dependency index. Do not run the same selected tests
+a second time solely to record dependencies. This is a target architecture,
+not a claim that the current POC supports differential recording.
+
+### Command contract
+
+- `gm-impact index`: create a complete validated baseline or explicitly rebuild
+  an incompatible/unrecoverable index.
+- `gm-impact analyze --indexed`: read-only selection and explanation.
+- `gm-impact run --indexed`: select, build/weave private output, execute the
+  selected tests once, reconcile evidence, and incrementally publish the index.
+  The normal long-term indexed run should maintain its own evidence.
+- `gm-impact status`: expose generation, checkout/configuration identity,
+  evidence freshness, unresolved changes and last update outcome.
+- An explicit sync/recovery command can be considered later; a separate
+  developer or agent sync step must not be required for the normal workflow.
+
+### Phase 1 — synchronous, transactional run
+
+1. Capture the input snapshot (HEAD, relevant tracked/untracked working-tree
+   changes, build inputs and configuration) and the current index generation.
+2. Derive the affected method set, including required fixture and shared
+   dependency scopes, new/changed test definitions and conservative fallbacks.
+   Build the necessary projects and weave private output only.
+3. Execute the selected tests once with recording enabled. Reconcile actual
+   execution, theory rows, group evidence, resource observations and outcomes.
+4. For successfully reconciled passing methods, replace their old evidence
+   with the new complete evidence; preserve evidence for untouched methods.
+   Remove obsolete dependencies only where the replacement evidence is
+   complete. Handle additions, removals, renamed methods and dictionary ID
+   remapping explicitly. Shared group evidence must not be truncated by a
+   partial run; preserve or conservatively widen groups until their relevant
+   consumers have been revalidated.
+5. Verify the input snapshot and generation again before publication. Publish
+   via validated atomic replacement and a per-index writer lease/generation
+   compare-and-swap. Never overwrite a newer generation or mark a different
+   working tree as tested. Detect changes during build/execution/publication;
+   retain the prior valid index, report stale/pending evidence and retry or
+   widen on the next run.
+6. Return from `run` only after this synchronous publication completes or
+   its failure has been explicitly reported. Test pass/fail and index update
+   success/failure are separate outcomes; do not claim a synchronized index
+   when publication failed. Failed, skipped, canceled or incomplete evidence
+   must not silently advance the validated baseline or remove known edges.
+
+An index generation must describe the inputs actually observed, including
+uncommitted edits, rather than merely the latest Git commit. Maintain
+per-test evidence provenance or an equivalent conservative dirty-set model:
+advancing the comparison cursor must not erase outstanding invalidations for
+untested methods. On commit, branch switch, rebase or concurrent edits,
+reconcile identity and freshness rather than assuming HEAD equality is enough.
+If the previous generation cannot be compared safely, fall back to a wider
+run or explicit rebuild.
+
+### Compact update model
+
+Maintain efficient file-to-test lookup and a reverse test-to-dependency
+lookup (including shared scope membership), reusing compact integer
+dictionaries and postings. Stable identities must survive dictionary
+compaction; IDs are generation-local unless a stable-ID scheme is chosen.
+Prefer a small batched delta or in-memory reverse lookup plus validated
+snapshot replacement over an always-running database or daemon. Measure
+before committing to an on-disk reverse index, journal, or incremental
+segment compaction. Preserve the existing small-memory and AOT objectives.
+
+### Phase 2 — optional background publication
+
+Only introduce asynchronous publication if profiling shows that the
+post-test reconciliation/index update materially delays the agent.
+The agent may continue editing after a successful test result while a
+background publisher processes immutable, captured evidence for the exact
+tested snapshot. Background processing must never read mutable source/build
+outputs to infer what was tested, publish stale evidence over newer evidence,
+or imply that in-flight edits passed. Serialize writers, use durable
+pending-generation metadata and atomic conditional publication, and recover
+safely after process interruption. A later `run` must reconcile or
+conservatively account for pending updates. A daemon is not a prerequisite;
+the synchronous design remains the default until concurrency correctness
+and a real latency benefit are demonstrated.
+
+### Acceptance criteria
+
+- Initial full recording followed by multiple small source and JavaScript
+  edits without routine full re-recording.
+- Actual filtered execution, dependency additions and removals, new tests,
+  deleted tests, changed fixtures and DI changes covered by regression tests.
+- Untouched evidence retained; no duplicate test execution for synchronization.
+- Race tests for edits during recording/publication, parallel runs, interrupted
+  writes, branch switches and uncommitted-to-committed transitions.
+- Compare incremental generations and selection against fresh full recordings
+  and shadow executions; measure missed failing tests, selected methods and
+  rows, build/weave time, recording overhead, publication latency, file size
+  and peak memory on GrayMoon.
+- Preserve conservative fallbacks and full-suite merge validation. Runtime
+  history is evidence, not proof of independence after arbitrary edits.
+
+Implementation order: finish the current precision and real execution
+benchmark, then implement synchronous differential recording and publication,
+then assess whether background publication is worth its added complexity.
