@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Reflection;
 using System.Xml.Linq;
 using GrayMoon.Impact.Core.Analysis;
 using GrayMoon.Impact.Core.Git;
@@ -113,6 +115,7 @@ public sealed class IndexBuilder(IProcessGate gate)
             var runtime = Path.Combine(staging, Path.GetFileName(recorder));
             if (File.Exists(runtime)) throw new InvalidDataException("Recording component name conflicts with the target.");
             File.Copy(recorder, runtime);
+            AddRuntimeDependency(Path.ChangeExtension(Path.Combine(staging, Path.GetFileName(outputs[0])), ".deps.json"), runtime);
             var weaver = new RecordingWeaver(root, runtime);
             var names = new HashSet<string>(RepoPath.Comparer);
             foreach (var path in outputs)
@@ -131,7 +134,7 @@ public sealed class IndexBuilder(IProcessGate gate)
                 new XAttribute("friendlyName", "GrayMoon Impact"),
                 new XAttribute("enabled", "True"),
                 new XAttribute("codebase", runtime),
-                new XAttribute("assemblyQualifiedName", "GrayMoon.Impact.Recorder.ImpactCollector, GrayMoon.Impact.Recorder"));
+                new XAttribute("assemblyQualifiedName", "GrayMoon.Impact.Recorder.ImpactCollector, " + AssemblyName.GetAssemblyName(runtime).FullName));
             new XDocument(new XElement("RunSettings",
                 new XElement("RunConfiguration", new XElement("MaxCpuCount", 1), new XElement("DisableParallelization", true)),
                 new XElement("xUnit", new XElement("ParallelizeTestCollections", false), new XElement("ParallelizeAssembly", false)),
@@ -160,6 +163,35 @@ public sealed class IndexBuilder(IProcessGate gate)
         }
     }
 
+    // A subprocess launched from the woven test assembly does not inherit the
+    // testhost's collector load context. Give the private deps manifest an
+    // explicit runtime asset so ordinary assembly resolution also succeeds.
+    private static void AddRuntimeDependency(string manifest, string runtime)
+    {
+        var json = JsonNode.Parse(File.ReadAllText(manifest))?.AsObject()
+            ?? throw new InvalidDataException("Missing test dependency manifest.");
+        var identity = AssemblyName.GetAssemblyName(runtime);
+        var version = identity.Version!.ToString();
+        var key = identity.Name + "/" + version;
+        var targetName = json["runtimeTarget"]?["name"]?.GetValue<string>()
+            ?? throw new InvalidDataException("Missing runtime target.");
+        var target = json["targets"]?[targetName]?.AsObject()
+            ?? throw new InvalidDataException("Missing dependency target.");
+        var libraries = json["libraries"]?.AsObject()
+            ?? throw new InvalidDataException("Missing dependency libraries.");
+        if (target.ContainsKey(key) || libraries.ContainsKey(key))
+            throw new InvalidDataException("Recorder dependency identity already exists.");
+        target.Add(key, new JsonObject
+        {
+            ["runtime"] = new JsonObject
+            {
+                [Path.GetFileName(runtime)] = new JsonObject { ["assemblyVersion"] = version },
+            },
+        });
+        libraries.Add(key, new JsonObject { ["type"] = "project", ["serviceable"] = false, ["sha512"] = "" });
+        File.WriteAllText(manifest, json.ToJsonString());
+    }
+
     private static void CopyTree(string source, string target, CancellationToken token)
     {
         foreach (var file in Directory.EnumerateFiles(source))
@@ -167,7 +199,9 @@ public sealed class IndexBuilder(IProcessGate gate)
             token.ThrowIfCancellationRequested();
             if (File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint))
                 throw new InvalidDataException("Symbolic links in test output are not supported.");
-            File.Copy(file, Path.Combine(target, Path.GetFileName(file)));
+            var destination = Path.Combine(target, Path.GetFileName(file));
+            File.Copy(file, destination);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(destination, File.GetUnixFileMode(file));
         }
         foreach (var folder in Directory.EnumerateDirectories(source))
         {

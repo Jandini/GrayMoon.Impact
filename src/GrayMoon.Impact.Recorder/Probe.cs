@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-
 namespace GrayMoon.Impact.Recorder;
 
 /// <summary>Recording-only runtime. A test records distinct probe IDs, not call counts or traces.</summary>
@@ -13,6 +11,7 @@ public static class Probe
     private static readonly AsyncLocal<string?> Context = new();
     private static string? _active;
     private static Guid _activeId;
+    private static bool _shared;
     private static bool _invalid;
     private static bool _ended;
     private const string Shared = "*";
@@ -27,6 +26,29 @@ public static class Probe
             var key = Scope();
             if (!Methods.TryGetValue(key, out var set)) Methods[key] = set = [];
             set.Add(id);
+        }
+    }
+
+    // Fixture work (including its transitive calls) is project-wide evidence.
+    // Remain shared until a known test entry or the next case starts.
+    public static void SharedHit(int id)
+    {
+        lock (Gate)
+        {
+            if (_ended) return;
+            _shared = true;
+            if (!Methods.TryGetValue(Shared, out var set)) Methods[Shared] = set = [];
+            set.Add(id);
+        }
+    }
+
+    public static void TestHit(int id)
+    {
+        lock (Gate)
+        {
+            if (_ended) return;
+            _shared = false;
+            Hit(id);
         }
     }
 
@@ -59,13 +81,14 @@ public static class Probe
     // Context on a worker thread is not necessarily inherited from VSTest's callback.
     // An observed old context is shared; a missing context uses the serial active case.
     private static string Scope() =>
-        Context.Value is { } previous && previous != _active ? Shared : _active ?? Shared;
+        _shared || Context.Value is { } previous && previous != _active ? Shared : _active ?? Shared;
 
     internal static void Start(Guid id, string name)
     {
         lock (Gate)
         {
             if (_active is not null || _ended || string.IsNullOrWhiteSpace(name)) _invalid = true;
+            _shared = false;
             _active = name;
             _activeId = id;
             Context.Value = name;
@@ -79,6 +102,7 @@ public static class Probe
         {
             if (_active is null || _activeId != id) _invalid = true;
             _active = null;
+            _shared = true;
             Context.Value = null;
         }
     }

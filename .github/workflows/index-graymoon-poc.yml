@@ -32,6 +32,15 @@ jobs:
           git clone --branch main --single-branch https://github.com/Jandini/GrayMoon.git "$RUNNER_TEMP/GrayMoon"
           git -C "$RUNNER_TEMP/GrayMoon" rev-parse HEAD
           git -C "$RUNNER_TEMP/GrayMoon" status --porcelain
+      - name: Uninstrumented Worker control run
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/GrayMoon"
+          set +e
+          dotnet test src/GrayMoon.Worker.Tests/GrayMoon.Worker.Tests.csproj -c Debug --logger "trx;LogFileName=worker-control.trx" --results-directory "$RUNNER_TEMP/worker-control" 2>&1 | tee "$RUNNER_TEMP/worker-control.log"
+          code=${PIPESTATUS[0]}
+          echo "Worker control exit code: $code" >> "$GITHUB_STEP_SUMMARY"
+          exit 0
       - name: Record GrayMoon index and print status
         shell: bash
         run: |
@@ -60,5 +69,7 @@ jobs:
           path: |
             ${{ runner.temp }}/graymoon-index.log
             ${{ runner.temp }}/graymoon-status.log
+            ${{ runner.temp }}/worker-control.log
+            ${{ runner.temp }}/worker-control/*.trx
           if-no-files-found: ignore
           retention-days: 7

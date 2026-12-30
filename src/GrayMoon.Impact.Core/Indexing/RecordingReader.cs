@@ -43,17 +43,23 @@ internal static class RecordingReader
         if (line != "end" || reader.ReadLine() is not null) throw new InvalidDataException("Incomplete recording.");
         var result = ResultFile.Read(trx);
         if (result.RunnerErrors.Count > 0 || result.Tests.Count == 0 ||
-            result.Tests.Any(t => t.Status != TestResultStatus.Passed || t.ClassName is null || t.MethodName is null))
+            result.Tests.Any(t => t.Status == TestResultStatus.Failed || t.ClassName is null || t.MethodName is null))
             throw new InvalidDataException("Recording requires a complete, passing test run with known identities.");
         var actual = result.Tests.GroupBy(t => t.ClassName + "." + t.MethodName, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-        if (counts.Count != actual.Count || actual.Any(t => !IndexStore.ValidName(t.Key) ||
-            !counts.TryGetValue(t.Key, out var count) || count != t.Value))
+        var executed = result.Tests.Where(t => t.Status == TestResultStatus.Passed)
+            .GroupBy(t => t.ClassName + "." + t.MethodName, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var skipped = result.Tests.Where(t => t.Status == TestResultStatus.Skipped)
+            .Select(t => t.ClassName + "." + t.MethodName).ToHashSet(StringComparer.Ordinal);
+        if (counts.Keys.Any(t => !actual.ContainsKey(t)) || actual.Any(t => !IndexStore.ValidName(t.Key) ||
+            counts.GetValueOrDefault(t.Key) < executed.GetValueOrDefault(t.Key) ||
+            counts.GetValueOrDefault(t.Key) > t.Value))
             throw new InvalidDataException("Collector case identities did not reconcile with TRX.");
 
         var testSites = sites.Select((s, id) => (s, id)).Where(x => x.s.Test is not null)
             .ToDictionary(x => x.s.Test!, x => x.id, StringComparer.Ordinal);
-        if (testSites.Count != actual.Count || actual.Any(t => !testSites.TryGetValue(t.Key, out var id) ||
+        if (testSites.Keys.Any(t => !actual.ContainsKey(t)) || executed.Any(t => !testSites.TryGetValue(t.Key, out var id) ||
             !hits.TryGetValue(t.Key, out var observed) || !observed.Contains(id)))
             throw new InvalidDataException("Test-entry probes did not reconcile with runner identities.");
 
@@ -64,6 +70,7 @@ internal static class RecordingReader
             if (test != "*" && ids.Any(id => sites[id].Test is { } other && other != test))
                 throw new InvalidDataException("A test-entry probe was observed in the wrong test scope.");
 
+        uncertain.UnionWith(skipped);
         var inverted = new Dictionary<string, HashSet<string>>(RepoPath.Comparer);
         foreach (var name in actual.Keys)
         {

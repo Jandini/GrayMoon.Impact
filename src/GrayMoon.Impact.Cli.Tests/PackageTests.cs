@@ -58,6 +58,8 @@ public sealed class PackageTests : IDisposable
                     ["DOTNET_ADD_GLOBAL_TOOLS_TO_PATH"] = "false",
                     ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
                     ["DOTNET_NOLOGO"] = "1",
+                    ["MSBUILDDISABLENODEREUSE"] = "1",
+                    ["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0",
                     ["NUGET_PACKAGES"] = program == "dotnet" && arguments[0] == "pack" ? null : Path.Combine(_folder.Path, "packages"),
                 },
             },

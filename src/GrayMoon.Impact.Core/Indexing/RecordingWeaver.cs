@@ -23,13 +23,21 @@ internal sealed class RecordingWeaver(string root, string recorder)
         if (module.Assembly.Name.HasPublicKey || (module.Attributes & ModuleAttributes.StrongNameSigned) != 0)
             throw new InvalidDataException("Signed assemblies are not supported by recording.");
         var hit = module.ImportReference(probe.Methods.Single(m => m.Name == "Hit"));
+        var sharedHit = module.ImportReference(probe.Methods.Single(m => m.Name == "SharedHit"));
+        var testHit = module.ImportReference(probe.Methods.Single(m => m.Name == "TestHit"));
         var access = module.ImportReference(probe.Methods.Single(m => m.Name == "FileAccess"));
         var uncertain = module.ImportReference(probe.Methods.Single(m => m.Name == "Uncertain"));
-        foreach (var type in Types(module.Types))
+        var types = Types(module.Types).ToArray();
+        var fixtures = types.SelectMany(t => t.Interfaces)
+            .Select(i => i.InterfaceType).OfType<GenericInstanceType>()
+            .Where(i => i.ElementType.FullName is "Xunit.IClassFixture`1" or "Xunit.ICollectionFixture`1")
+            .SelectMany(i => i.GenericArguments).Select(t => t.FullName).ToHashSet(StringComparer.Ordinal);
+        foreach (var type in types)
         {
-            if (isTest && (type.CustomAttributes.Any(a => a.AttributeType.FullName == "Xunit.CollectionDefinitionAttribute") ||
-                type.Interfaces.Any(i => i.InterfaceType.FullName.StartsWith("Xunit.IClassFixture", StringComparison.Ordinal))))
-                throw new InvalidDataException("Shared xUnit fixtures require an expanded recording scope.");
+            var sharedFixture = fixtures.Contains(type.FullName);
+            // Nested state machines of fixtures also execute in the shared scope.
+            for (var owner = type.DeclaringType; owner is not null; owner = owner.DeclaringType)
+                sharedFixture |= fixtures.Contains(owner.FullName);
             foreach (var method in type.Methods.Where(m => m.HasBody && m.Body.Instructions.Count > 0))
             {
                 var sources = method.DebugInformation.SequencePoints
@@ -46,7 +54,7 @@ internal sealed class RecordingWeaver(string root, string recorder)
                 var il = method.Body.GetILProcessor();
                 var original = method.Body.Instructions.ToArray();
                 il.InsertBefore(original[0], il.Create(OpCodes.Ldc_I4, id));
-                il.InsertBefore(original[0], il.Create(OpCodes.Call, hit));
+                il.InsertBefore(original[0], il.Create(OpCodes.Call, test is not null ? testHit : sharedFixture || method.IsConstructor && method.IsStatic ? sharedHit : hit));
 
                 // Preserve branch and EH targets by replacing the original call instruction
                 // in place; only one-string static call signatures can be duplicated safely.

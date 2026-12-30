@@ -57,12 +57,8 @@ internal sealed class IndexedPlanner(IProcessGate gate)
             planned.Add(project);
             if (selected.Count == recorded.Tests.Count) continue;
             var methods = selected.Order(StringComparer.Ordinal).ToDictionary(name => name, name => recorded.Tests[name], StringComparer.Ordinal);
-            // Exact name plus parameterized-name prefix. Avoid broad substring filters
-            // matching a different method whose name merely starts with this method.
-            var filter = string.Join('|', methods.Keys.Select(name => "(FullyQualifiedName=" + name + "|FullyQualifiedName~" + name + "(" + ")"));
-            // VSTest filter parentheses are syntax, so use the established conservative
-            // contains form for multiple rows instead of trying to escape the literal.
-            filter = string.Join('|', methods.Keys.Select(name => "FullyQualifiedName" + (methods[name] > 1 ? "~" : "=") + name));
+            // VSTest contains filters are conservative for parameterized cases.
+            var filter = string.Join('|', methods.Keys.Select(name => "FullyQualifiedName" + (methods[name] > 1 ? "~" : "=") + name));
             if (filter.Length > 15000) continue;
             filters.Add(project.Path, new MethodSelection(filter, methods, recorded.Tests.Count) { RequiresBuild = true });
         }
