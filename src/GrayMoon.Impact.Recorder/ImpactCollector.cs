@@ -7,10 +7,16 @@ namespace GrayMoon.Impact.Recorder;
 public sealed class ImpactCollector : InProcDataCollection
 {
     private RecordingProgressWriter? _progress;
+#if IMPACT_BENCHMARK_METRICS
+    private BenchmarkMetrics? _metrics;
+#endif
 
     public void Initialize(IDataCollectionSink dataCollectionSink) { }
     public void TestSessionStart(TestSessionStartArgs testSessionStartArgs)
     {
+#if IMPACT_BENCHMARK_METRICS
+        _metrics = BenchmarkMetrics.Start();
+#endif
         var path = Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_RECORDING_PROGRESS");
         if (!string.IsNullOrEmpty(path))
         {
@@ -38,5 +44,8 @@ public sealed class ImpactCollector : InProcDataCollection
         _progress?.EndSession();
         var path = Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_RECORDING");
         if (!string.IsNullOrEmpty(path)) Probe.Complete(path);
+#if IMPACT_BENCHMARK_METRICS
+        _metrics?.Finish();
+#endif
     }
 }

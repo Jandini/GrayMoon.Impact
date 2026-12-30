@@ -3,6 +3,20 @@ namespace GrayMoon.Impact.Recorder;
 /// <summary>Recording-only runtime. A test records distinct probe IDs, not call counts or traces.</summary>
 public static class Probe
 {
+#if IMPACT_BENCHMARK_NOOP
+    // Same woven method signatures, deliberately no evidence. Never publish an index.
+    public static void Hit(int id) { }
+    public static string? EnterGroup(string group) => null;
+    public static void ExitGroup(string? previous) { }
+    public static void TestHit(int id) { }
+    public static void FileAccess(string? path, int reason) { }
+    public static void DirectoryAccess(string? path, int reason) { }
+    public static void Uncertain(int reason) { }
+    public static void ResourceUncertain(int reason) { }
+    internal static void Start(Guid id, string name) { }
+    internal static void End(Guid id) { }
+    internal static void Complete(string path) { }
+#else
     private static readonly object Gate = new();
     private static readonly Dictionary<string, HashSet<int>> Methods = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, HashSet<string>> Files = new(StringComparer.Ordinal);
@@ -15,7 +29,19 @@ public static class Probe
     private static readonly Dictionary<string, HashSet<string>> Groups = new(StringComparer.Ordinal);
     private static readonly AsyncLocal<string?> Group = new();
     private static readonly AsyncLocal<string?> Context = new();
+#if IMPACT_BENCHMARK_DUPLICATE_CACHE
+    private static volatile string? _active;
+    // A hit is a monotonic membership fact. Cache only facts already inserted
+    // under Gate, keyed by the exact scope reference and probe ID.
+    [ThreadStatic] private static HitCache? _cache;
+    private sealed class HitCache
+    {
+        internal readonly string?[] Scopes = new string?[256];
+        internal readonly int[] Ids = new int[256];
+    }
+#else
     private static string? _active;
+#endif
     private static Guid _activeId;
     private static string? _lastCase;
     private static bool _invalid;
@@ -26,12 +52,30 @@ public static class Probe
     // intentional; a detected overlapping case invalidates the recording.
     public static void Hit(int id)
     {
+#if IMPACT_BENCHMARK_DUPLICATE_CACHE
+        // Resolve scope using one volatile active-case snapshot. Cache hits
+        // linearize at that observation; a scope mismatch always falls back
+        // to the original locked resolution. No entries are speculative.
+        var snapshot = _active;
+        var scope = Group.Value ?? (Context.Value is { } context
+            ? snapshot is null || context == snapshot ? context : Shared
+            : snapshot ?? Shared);
+        var cache = _cache;
+        var slot = id & 255;
+        if (cache is not null && cache.Ids[slot] == id && ReferenceEquals(cache.Scopes[slot], scope))
+            return;
+#endif
         lock (Gate)
         {
             if (_ended) return;
             var key = Scope();
             if (!Methods.TryGetValue(key, out var set)) Methods[key] = set = [];
             set.Add(id);
+#if IMPACT_BENCHMARK_DUPLICATE_CACHE
+            cache ??= _cache = new HitCache();
+            cache.Ids[slot] = id;
+            cache.Scopes[slot] = key;
+#endif
         }
     }
 
@@ -184,4 +228,5 @@ public static class Probe
             File.Move(path + ".tmp", path, overwrite: true);
         }
     }
+#endif
 }

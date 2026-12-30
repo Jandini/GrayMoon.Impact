@@ -107,3 +107,11 @@ jobs:
       contains(github.event.head_commit.message, '[benchmark-parallel]')
     needs: [test, package]
     uses: ./.github/workflows/benchmark-index-parallel.yml
+
+  benchmark-recording-performance:
+    if: >-
+      github.ref == 'refs/heads/poc' &&
+      github.event_name == 'push' &&
+      contains(github.event.head_commit.message, '[benchmark-recording]')
+    needs: [test, package]
+    uses: ./.github/workflows/benchmark-recording-performance.yml

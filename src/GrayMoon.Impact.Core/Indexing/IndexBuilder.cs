@@ -233,7 +233,7 @@ public sealed class IndexBuilder(IProcessGate gate)
             recordings.Count, recordings.Sum(p => p.TestCount), warnings);
     }
 
-    private static IReadOnlyList<Project> Closure(Project project, ProjectGraph graph)
+    internal static IReadOnlyList<Project> Closure(Project project, ProjectGraph graph)
     {
         var map = graph.Projects.ToDictionary(p => p.Path, RepoPath.Comparer);
         var seen = new HashSet<string>(RepoPath.Comparer);
@@ -250,10 +250,10 @@ public sealed class IndexBuilder(IProcessGate gate)
         return result;
     }
 
-    private sealed record PreparedRecording(string Root, Project Project, string Staging,
-        string Assembly, string Settings, RecordingWeaver Weaver, long BuildMs, long PreparationMs);
+    internal sealed record PreparedRecording(string Root, Project Project, string Staging,
+        string Assembly, string Settings, RecordingWeaver Weaver, long BuildMs, long PreparationMs, string OriginalOutput);
 
-    private async Task<PreparedRecording> PrepareAsync(string root, string configuration, Project project,
+    internal async Task<PreparedRecording> PrepareAsync(string root, string configuration, Project project,
         IReadOnlyList<Project> closure, string recorder, CancellationToken token,
         IndexRecordingProgress state, Action<IndexRecordingProgress>? observe, TimeSpan? timeout)
     {
@@ -322,7 +322,7 @@ public sealed class IndexBuilder(IProcessGate gate)
                 new XElement("InProcDataCollectionRunSettings", new XElement("InProcDataCollectors", collector)))).Save(settings);
             return new PreparedRecording(root, project, staging,
                 Path.Combine(staging, Path.GetFileName(outputs[0])), settings, weaver,
-                buildMs, preparationMs);
+                buildMs, preparationMs, output);
         }
         catch
         {
@@ -336,7 +336,7 @@ public sealed class IndexBuilder(IProcessGate gate)
         Action<bool> markTestHost)
     {
         var clock = Stopwatch.StartNew();
-        var (root, project, staging, assembly, settings, weaver, buildMs, preparationMs) = prepared;
+        var (root, project, staging, assembly, settings, weaver, buildMs, preparationMs, _) = prepared;
         var record = Path.Combine(staging, "impact-record.txt");
         var request = DotnetCommand.Create(root, timeout, "vstest", assembly,
             "/Settings:" + settings, "/TestAdapterPath:" + staging, "/ResultsDirectory:" + staging,
@@ -405,7 +405,7 @@ public sealed class IndexBuilder(IProcessGate gate)
         }
     }
 
-    private static void DeleteStaging(string staging)
+    internal static void DeleteStaging(string staging)
     {
         try { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -467,7 +467,7 @@ public sealed class IndexBuilder(IProcessGate gate)
         File.WriteAllText(manifest, json.ToJsonString());
     }
 
-    private static void CopyTree(string source, string target, CancellationToken token)
+    internal static void CopyTree(string source, string target, CancellationToken token)
     {
         foreach (var file in Directory.EnumerateFiles(source))
         {

@@ -1,0 +1,73 @@
+name: Recording performance experiments
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: 1
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DO_NOT_TRACK: 1
+
+jobs:
+  smoke:
+    if: github.ref == 'refs/heads/poc'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.401'
+      - name: Pin exact SDK
+        shell: pwsh
+        run: |
+          '{"sdk":{"version":"10.0.401","rollForward":"disable"}}' | Set-Content global.json
+          dotnet --version
+      - name: Validate experiment harness
+        shell: pwsh
+        run: ./dev/Invoke-RecordingExperiment.ps1 -Workload Smoke -OutputDirectory (Join-Path $env:RUNNER_TEMP 'experiment')
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: recording-experiment-smoke-${{ matrix.os }}
+          path: ${{ runner.temp }}/experiment/evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  experiment:
+    needs: smoke
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        workload: [App, Worker]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.401'
+      - name: Pin exact SDK
+        shell: pwsh
+        run: |
+          '{"sdk":{"version":"10.0.401","rollForward":"disable"}}' | Set-Content global.json
+          dotnet --version
+      - name: Compare recording modes
+        shell: pwsh
+        run: ./dev/Invoke-RecordingExperiment.ps1 -Workload ${{ matrix.workload }} -OutputDirectory (Join-Path $env:RUNNER_TEMP 'experiment')
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: recording-experiment-${{ matrix.os }}-${{ matrix.workload }}
+          path: ${{ runner.temp }}/experiment/evidence/
+          if-no-files-found: ignore
+          retention-days: 7

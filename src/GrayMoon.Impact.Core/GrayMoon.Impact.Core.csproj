@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="GrayMoon.Impact.Core.Tests" />
+    <InternalsVisibleTo Include="GrayMoon.Impact.Performance" />
     <InternalsVisibleTo Include="GrayMoon.Impact.Cli.Tests" />
   </ItemGroup>
 

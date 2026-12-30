@@ -2,6 +2,16 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <!-- Experimental builds are explicitly requested by the development benchmark only. -->
+  <PropertyGroup Condition="'$(ImpactProbeExperiment)' != ''">
+    <DefineConstants>$(DefineConstants);IMPACT_BENCHMARK_METRICS</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(ImpactProbeExperiment)' == 'NoOp'">
+    <DefineConstants>$(DefineConstants);IMPACT_BENCHMARK_NOOP</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(ImpactProbeExperiment)' == 'DuplicateCache'">
+    <DefineConstants>$(DefineConstants);IMPACT_BENCHMARK_DUPLICATE_CACHE</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.TestPlatform.ObjectModel" Version="17.14.1" PrivateAssets="all" />
   </ItemGroup>
