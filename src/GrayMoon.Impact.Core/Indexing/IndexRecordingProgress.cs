@@ -9,6 +9,7 @@ public enum IndexRecordingPhase
     EvaluatingOutputs,
     CopyingOutputs,
     Weaving,
+    Ready,
     RecordingTests,
     Reconciling,
     ProjectCompleted,

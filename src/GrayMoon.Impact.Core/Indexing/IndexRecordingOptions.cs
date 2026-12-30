@@ -1,7 +1,7 @@
 namespace GrayMoon.Impact.Core.Indexing;
 
 /// <summary>Recording controls. Parallel recording is explicitly opt-in because
-/// independent project graphs cannot establish isolation of external resources.</summary>
+/// separate testhosts cannot establish isolation of external resources.</summary>
 public sealed record IndexRecordingOptions
 {
     public TimeSpan? Timeout { get; init; } = TimeSpan.FromHours(2);

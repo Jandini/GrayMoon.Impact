@@ -110,22 +110,31 @@ public sealed class IndexBuilder(IProcessGate gate)
             }
         }
 
-        async Task RecordOneAsync((Project Project, int Number, IReadOnlyList<Project> Closure) item)
+        void Fail(IndexRecordingProgress state, Exception ex)
         {
-            token.ThrowIfCancellationRequested();
-            var state = new IndexRecordingProgress(IndexRecordingPhase.Building)
+            var warning = state.Project + ": " + ex.Message;
+            lock (progressGate) warnings.Add(warning);
+            Message(warning);
+            Show(state with { Phase = IndexRecordingPhase.ProjectFailed });
+        }
+
+        void MarkTestHost(bool started)
+        {
+            lock (progressGate)
             {
-                Project = item.Project.Path, ProjectNumber = item.Number, ProjectCount = projects.Length,
-            };
-            lock (progressGate) active++;
+                active += started ? 1 : -1;
+                progress?.Invoke($"Recording testhosts active: {active}");
+            }
+        }
+
+        async Task RecordOneAsync(PreparedRecording prepared, IndexRecordingProgress state)
+        {
             try
             {
-                Message("Recording " + item.Project.Path);
-                Show(state);
-                var recorded = await RecordAsync(git.Root, configuration, item.Project, item.Closure, recorder,
-                    Message, token, state, observe is null ? null : Show, options.Timeout).ConfigureAwait(false);
-                // Serialize checkpoint validation and publication; never save a
-                // failed/incomplete recording or a changed tracked checkout.
+                var recorded = await ExecutePreparedAsync(prepared, Message, token, state,
+                    observe is null ? null : Show, options.Timeout, MarkTestHost).ConfigureAwait(false);
+                // Do not checkpoint a project until its private output is cleaned up.
+                DeleteStaging(prepared.Staging);
                 await stateGate.WaitAsync(token).ConfigureAwait(false);
                 try
                 {
@@ -137,7 +146,7 @@ public sealed class IndexBuilder(IProcessGate gate)
                         recordings.Add(recorded);
                         recordedMethods += recorded.TestCount;
                     }
-                    Message("Checkpoint saved: " + item.Project.Path);
+                    Message("Checkpoint saved: " + prepared.Project.Path);
                     Show(state with { Phase = IndexRecordingPhase.ProjectCompleted,
                         Detail = $"{recorded.TestCount:N0} test methods recorded" });
                 }
@@ -145,21 +154,55 @@ public sealed class IndexBuilder(IProcessGate gate)
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                var warning = item.Project.Path + ": " + ex.Message;
-                lock (progressGate) warnings.Add(warning);
-                Message(warning);
-                Show(state with { Phase = IndexRecordingPhase.ProjectFailed });
+                Fail(state, ex);
             }
-            finally { lock (progressGate) active--; }
         }
 
         if (options.Jobs > 1)
-            Message($"Parallel recording enabled (up to {options.Jobs} disjoint project closures). " +
+            Message($"Parallel test recording enabled (up to {options.Jobs} testhosts). " +
+                "All builds and weaving in each batch finish before tests start. " +
                 "Only use this for suites that do not share mutable external resources.");
         foreach (var batch in RecordingBatches.Create(pending, options.Jobs))
         {
             token.ThrowIfCancellationRequested();
-            await Task.WhenAll(batch.Select(RecordOneAsync)).ConfigureAwait(false);
+            var prepared = new List<(PreparedRecording Recording, IndexRecordingProgress State)>();
+            try
+            {
+                // Shared project references and arbitrary MSBuild output paths
+                // are safe from concurrent builds: snapshot each project first.
+                foreach (var item in batch)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var state = new IndexRecordingProgress(IndexRecordingPhase.Building)
+                    {
+                        Project = item.Project.Path, ProjectNumber = item.Number, ProjectCount = projects.Length,
+                    };
+                    try
+                    {
+                        Message("Recording " + item.Project.Path);
+                        Show(state);
+                        var snapshot = await PrepareAsync(git.Root, configuration, item.Project, item.Closure,
+                            recorder, token, state, observe is null ? null : Show, options.Timeout).ConfigureAwait(false);
+                        prepared.Add((snapshot, state));
+                        Show(state with { Phase = IndexRecordingPhase.Ready });
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        Fail(state, ex);
+                    }
+                }
+                // No MSBuild process from this recorder overlaps test execution.
+                await CheckInputsAsync().ConfigureAwait(false);
+                await Task.WhenAll(prepared.Select(p => RecordOneAsync(p.Recording, p.State))).ConfigureAwait(false);
+            }
+            finally
+            {
+                foreach (var item in prepared)
+                {
+                    try { DeleteStaging(item.Recording.Staging); }
+                    catch (InvalidDataException ex) { Message(ex.Message); }
+                }
+            }
         }
         token.ThrowIfCancellationRequested();
         await CheckInputsAsync().ConfigureAwait(false);
@@ -207,8 +250,11 @@ public sealed class IndexBuilder(IProcessGate gate)
         return result;
     }
 
-    private async Task<RecordedProject> RecordAsync(string root, string configuration, Project project,
-        IReadOnlyList<Project> closure, string recorder, Action<string>? progress, CancellationToken token,
+    private sealed record PreparedRecording(string Root, Project Project, string Staging,
+        string Assembly, string Settings, RecordingWeaver Weaver, long BuildMs, long PreparationMs);
+
+    private async Task<PreparedRecording> PrepareAsync(string root, string configuration, Project project,
+        IReadOnlyList<Project> closure, string recorder, CancellationToken token,
         IndexRecordingProgress state, Action<IndexRecordingProgress>? observe, TimeSpan? timeout)
     {
         var clock = Stopwatch.StartNew();
@@ -274,19 +320,40 @@ public sealed class IndexBuilder(IProcessGate gate)
                 new XElement("RunConfiguration", new XElement("MaxCpuCount", 1), new XElement("DisableParallelization", true)),
                 new XElement("xUnit", new XElement("ParallelizeTestCollections", false), new XElement("ParallelizeAssembly", false)),
                 new XElement("InProcDataCollectionRunSettings", new XElement("InProcDataCollectors", collector)))).Save(settings);
-            var record = Path.Combine(staging, "impact-record.txt");
-            var request = DotnetCommand.Create(root, timeout, "vstest", Path.Combine(staging, Path.GetFileName(outputs[0])),
-                "/Settings:" + settings, "/TestAdapterPath:" + staging, "/ResultsDirectory:" + staging,
-                "/Logger:trx;LogFileName=impact-record.trx");
-            var progressPath = Path.Combine(staging, "impact-progress.txt");
-            var environment = new Dictionary<string, string?>(request.Environment)
-            {
-                ["GRAYMOON_IMPACT_RECORDING"] = record,
-                ["GRAYMOON_IMPACT_RECORDING_PROGRESS"] = observe is null ? null : progressPath,
-            };
-            var executionStart = clock.ElapsedMilliseconds;
-            var testState = state with { Phase = IndexRecordingPhase.RecordingTests };
-            observe?.Invoke(testState);
+            return new PreparedRecording(root, project, staging,
+                Path.Combine(staging, Path.GetFileName(outputs[0])), settings, weaver,
+                buildMs, preparationMs);
+        }
+        catch
+        {
+            DeleteStaging(staging);
+            throw;
+        }
+    }
+
+    private async Task<RecordedProject> ExecutePreparedAsync(PreparedRecording prepared, Action<string>? progress,
+        CancellationToken token, IndexRecordingProgress state, Action<IndexRecordingProgress>? observe, TimeSpan? timeout,
+        Action<bool> markTestHost)
+    {
+        var clock = Stopwatch.StartNew();
+        var (root, project, staging, assembly, settings, weaver, buildMs, preparationMs) = prepared;
+        var record = Path.Combine(staging, "impact-record.txt");
+        var request = DotnetCommand.Create(root, timeout, "vstest", assembly,
+            "/Settings:" + settings, "/TestAdapterPath:" + staging, "/ResultsDirectory:" + staging,
+            "/Logger:trx;LogFileName=impact-record.trx");
+        var progressPath = Path.Combine(staging, "impact-progress.txt");
+        var environment = new Dictionary<string, string?>(request.Environment)
+        {
+            ["GRAYMOON_IMPACT_RECORDING"] = record,
+            ["GRAYMOON_IMPACT_RECORDING_PROGRESS"] = observe is null ? null : progressPath,
+        };
+        var executionStart = clock.ElapsedMilliseconds;
+        var testState = state with { Phase = IndexRecordingPhase.RecordingTests };
+        observe?.Invoke(testState);
+        ProcessResult run;
+        markTestHost(true);
+        try
+        {
             var execution = gate.RunAsync(request with { Environment = environment, OutputLimit = 16 * 1024 * 1024 }, token);
             if (observe is not null)
             {
@@ -303,43 +370,46 @@ public sealed class IndexBuilder(IProcessGate gate)
                     Update();
                 Update();
             }
-            var run = await execution.ConfigureAwait(false);
-            var executionMs = clock.ElapsedMilliseconds - executionStart;
-            var reconcileStart = clock.ElapsedMilliseconds;
-            observe?.Invoke(state with { Phase = IndexRecordingPhase.Reconciling });
-            try
-            {
-                if (run.TimedOut) throw new InvalidDataException("Instrumented tests timed out after " + RecordingDuration.Format((long)timeout!.Value.TotalMilliseconds) + ".");
-                if (!run.Succeeded) throw new InvalidDataException("Instrumented tests failed: " + DotnetCommand.LastLines(run, 40));
-                RecordedProject recorded;
-                var diagnostics = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_DIAGNOSTICS"));
-                var tracePath = Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_TRACE_PATH");
-                using (var provenance = diagnostics ? new StreamWriter(Path.Combine(staging, "uncertainty.tsv")) : null)
-                using (var trace = diagnostics && !string.IsNullOrWhiteSpace(tracePath)
-                    ? new StreamWriter(Path.Combine(staging, "dependency.tsv")) : null)
-                    recorded = RecordingReader.Read(project.Path, record, Path.Combine(staging, "impact-record.trx"), root, weaver.Sites, provenance, trace, tracePath);
-                // Keep a concise success report for diagnosing precision regressions.
-                SaveDiagnostics(staging, project.Path, weaver.Sites,
-                    $"Methods: {recorded.TestCount}; managed uncertain: {recorded.UncertainCount}; resource uncertain: {recorded.ResourceUncertainCount}", success: true);
-                var totalMs = clock.ElapsedMilliseconds;
-                progress?.Invoke($"Recording timing {project.Path}: " +
-                    $"build={RecordingDuration.Format(buildMs)}, preparation/weave={RecordingDuration.Format(preparationMs)}, " +
-                    $"tests={RecordingDuration.Format(executionMs)}, reconciliation={RecordingDuration.Format(totalMs - reconcileStart)}, " +
-                    $"total={RecordingDuration.Format(totalMs)}.");
-                return recorded;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                SaveDiagnostics(staging, project.Path, weaver.Sites, ex.Message);
-                throw new InvalidDataException(ex.Message + "\n" + DotnetCommand.LastLines(run, 40), ex);
-            }
+            run = await execution.ConfigureAwait(false);
         }
-        finally
+        finally { markTestHost(false); }
+        var executionMs = clock.ElapsedMilliseconds - executionStart;
+        var reconcileStart = clock.ElapsedMilliseconds;
+        observe?.Invoke(state with { Phase = IndexRecordingPhase.Reconciling });
+        try
         {
-            try { Directory.Delete(staging, recursive: true); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            { throw new InvalidDataException("Cannot remove recording output: " + staging, ex); }
+            if (run.TimedOut) throw new InvalidDataException("Instrumented tests timed out after " + RecordingDuration.Format((long)timeout!.Value.TotalMilliseconds) + ".");
+            if (!run.Succeeded) throw new InvalidDataException("Instrumented tests failed: " + DotnetCommand.LastLines(run, 40));
+            RecordedProject recorded;
+            var diagnostics = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_DIAGNOSTICS"));
+            var tracePath = Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_TRACE_PATH");
+            using (var provenance = diagnostics ? new StreamWriter(Path.Combine(staging, "uncertainty.tsv")) : null)
+            using (var trace = diagnostics && !string.IsNullOrWhiteSpace(tracePath)
+                ? new StreamWriter(Path.Combine(staging, "dependency.tsv")) : null)
+                recorded = RecordingReader.Read(project.Path, record, Path.Combine(staging, "impact-record.trx"), root, weaver.Sites, provenance, trace, tracePath);
+            // Keep a concise success report for diagnosing precision regressions.
+            SaveDiagnostics(staging, project.Path, weaver.Sites,
+                $"Methods: {recorded.TestCount}; managed uncertain: {recorded.UncertainCount}; resource uncertain: {recorded.ResourceUncertainCount}", success: true);
+            var elapsedMs = clock.ElapsedMilliseconds;
+            var totalMs = buildMs + preparationMs + elapsedMs;
+            progress?.Invoke($"Recording timing {project.Path}: " +
+                $"build={RecordingDuration.Format(buildMs)}, preparation/weave={RecordingDuration.Format(preparationMs)}, " +
+                $"tests={RecordingDuration.Format(executionMs)}, reconciliation={RecordingDuration.Format(elapsedMs - reconcileStart)}, " +
+                $"total={RecordingDuration.Format(totalMs)}.");
+            return recorded;
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            SaveDiagnostics(staging, project.Path, weaver.Sites, ex.Message);
+            throw new InvalidDataException(ex.Message + "\n" + DotnetCommand.LastLines(run, 40), ex);
+        }
+    }
+
+    private static void DeleteStaging(string staging)
+    {
+        try { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { throw new InvalidDataException("Cannot remove recording output: " + staging, ex); }
     }
 
     // Opt in only: raw evidence can contain local file paths and test output.

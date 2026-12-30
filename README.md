@@ -97,12 +97,15 @@ A normal index starts fresh. Each build and instrumented test execution has a
 two-hour default limit, configurable with `--timeout`. Resume is explicit:
 ignored files, external datasets, environment settings and floating dependency
 versions must also remain unchanged; use a fresh index if any changed.
-Parallel recording is opt-in, limited to disjoint compilation closures (1–16
-jobs), with separate testhosts and private woven outputs. Shared mutable external
-resources, custom shared output paths and machine-wide state are not inferred;
-only enable parallelism for suites known to be isolated. Overlapping project
-closures are recorded sequentially. Progress includes the last reported active
-test, sampled once per second. No recording-format change.
+Parallel recording is opt-in (1–16 jobs). Each batch builds and weaves its
+projects sequentially into private snapshots, then runs their instrumented test
+hosts concurrently. No recorder-initiated build overlaps a batch's test
+execution. This permits shared project references without concurrent build-output
+writes. Tests in each host remain serial. Only enable parallelism for suites
+known to isolate mutable external resources, shared files and machine-wide
+state. Progress includes the last reported active test, sampled once per
+second. Per-project timings exclude waiting for other projects to be prepared;
+the overall elapsed time includes it. No recording-format change.
 
 Indexing builds and weaves private copies of net10.0 xUnit/VSTest test outputs,
 records test-to-source-file and supported file-access dependencies, and writes

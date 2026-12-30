@@ -49,7 +49,7 @@ internal sealed class CliOptions
 
     public Option<bool> Resume { get; } = new("--resume") { Description = "Reuse complete project checkpoints for the same clean recording inputs. External test data must be unchanged." };
 
-    public Option<int> Jobs { get; } = new("--jobs") { Description = "Maximum concurrent disjoint project recordings (1–16). Opt in only for externally isolated test suites.", DefaultValueFactory = _ => 1 };
+    public Option<int> Jobs { get; } = new("--jobs") { Description = "Maximum concurrent testhosts after serial preparation (1–16). Opt in only for externally isolated test suites.", DefaultValueFactory = _ => 1 };
 
     public Option<bool> NoProgress { get; } = new("--no-progress") { Description = "Disable live recording progress (same as --progress none)." };
 

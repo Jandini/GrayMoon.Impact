@@ -87,6 +87,8 @@ internal sealed class IndexProgressDisplay(CliEnvironment environment, IndexProg
             _state = state;
             if (state.Project is { } project)
             {
+                if (_active.TryGetValue(project, out var previous))
+                    changed = state.Phase != previous.State.Phase || state.Detail != previous.State.Detail;
                 if (state.Phase is IndexRecordingPhase.ProjectCompleted or IndexRecordingPhase.ProjectFailed or IndexRecordingPhase.ProjectResumed)
                     _active.Remove(project);
                 else
@@ -141,6 +143,7 @@ internal sealed class IndexProgressDisplay(CliEnvironment environment, IndexProg
             IndexRecordingPhase.EvaluatingOutputs => "Resolving assembly outputs",
             IndexRecordingPhase.CopyingOutputs => "Copying private test outputs",
             IndexRecordingPhase.Weaving => "Instrumenting assemblies",
+            IndexRecordingPhase.Ready => "Prepared; waiting for batch execution",
             IndexRecordingPhase.RecordingTests => "Recording tests",
             IndexRecordingPhase.Reconciling => "Reconciling test identities and dependencies",
             IndexRecordingPhase.ProjectCompleted => "Project recorded",

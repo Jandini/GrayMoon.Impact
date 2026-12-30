@@ -1,0 +1,118 @@
+name: Benchmark index concurrency
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  index:
+    if: github.ref == 'refs/heads/poc'
+    name: Index (${{ matrix.os }}, jobs=${{ matrix.jobs }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            jobs: 1
+          - os: ubuntu-latest
+            jobs: 3
+          - os: windows-latest
+            jobs: 3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    env:
+      DOTNET_NOLOGO: 1
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DO_NOT_TRACK: 1
+      GRAYMOON_BASELINE: 93f7e9742928f914980b9dd9e30616a6b634f10f
+      RECORDING_JOBS: ${{ matrix.jobs }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build Impact
+        shell: pwsh
+        run: |
+          $tool = Join-Path $env:RUNNER_TEMP 'impact'
+          dotnet publish src/GrayMoon.Impact.Cli/GrayMoon.Impact.Cli.csproj -c Release -o $tool --self-contained false -p:PackAsTool=false -p:UseAppHost=true
+          if ($LASTEXITCODE -ne 0) { throw 'Impact publish failed' }
+      - name: Prepare pinned clean GrayMoon checkout
+        shell: pwsh
+        run: |
+          $repo = Join-Path $env:RUNNER_TEMP 'GrayMoon'
+          git clone --no-checkout https://github.com/Jandini/GrayMoon.git $repo
+          if ($LASTEXITCODE -ne 0) { throw 'Clone failed' }
+          git -C $repo checkout --detach $env:GRAYMOON_BASELINE
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned checkout failed' }
+          if ((git -C $repo rev-parse HEAD) -ne $env:GRAYMOON_BASELINE) { throw 'Wrong baseline' }
+          if (git -C $repo status --porcelain) { throw 'Checkout not clean' }
+          dotnet --info
+          Write-Host "Logical processors: $([Environment]::ProcessorCount)"
+          if ($IsWindows) {
+            Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors | Format-List
+          } else {
+            lscpu
+          }
+      - name: Run index-only benchmark
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $out = Join-Path $env:RUNNER_TEMP 'benchmark'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $exe = Join-Path (Join-Path $env:RUNNER_TEMP 'impact') $(if ($IsWindows) { 'gm-impact.exe' } else { 'gm-impact' })
+          Set-Location (Join-Path $env:RUNNER_TEMP 'GrayMoon')
+          $env:GRAYMOON_IMPACT_DIAGNOSTICS = Join-Path $out 'evidence'
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          & $exe index --jobs $env:RECORDING_JOBS --timeout 90m --progress plain 2>&1 | Tee-Object -FilePath (Join-Path $out 'index.log')
+          $code = $LASTEXITCODE
+          $clock.Stop()
+          & $exe status 2>&1 | Tee-Object -FilePath (Join-Path $out 'status.log')
+          $statusCode = $LASTEXITCODE
+          $log = Get-Content (Join-Path $out 'index.log') -Raw
+          $status = Get-Content (Join-Path $out 'status.log') -Raw
+          $peak = 0
+          foreach ($m in [regex]::Matches($log, 'Recording testhosts active: (\d+)')) {
+            $peak = [Math]::Max($peak, [int]$m.Groups[1].Value)
+          }
+          $methods = $null
+          $recorded = $null
+          if ($log -match 'Recorded (\d+) test methods in (\d+)/(\d+) projects') {
+            $methods = [int]$Matches[1]
+            $recorded = [int]$Matches[2]
+          }
+          $result = [ordered]@{
+            os = $env:RUNNER_OS
+            jobs = [int]$env:RECORDING_JOBS
+            peakActiveTesthosts = $peak
+            wallSeconds = [Math]::Round($clock.Elapsed.TotalSeconds, 3)
+            exitCode = $code
+            statusExitCode = $statusCode
+            grayMoonCommit = $env:GRAYMOON_BASELINE
+            impactCommit = $env:GITHUB_SHA
+            recordedMethods = $methods
+            recordedProjects = $recorded
+            logicalProcessors = [Environment]::ProcessorCount
+            sdk = (dotnet --version)
+          }
+          $json = $result | ConvertTo-Json
+          $json | Set-Content (Join-Path $out 'metrics.json')
+          Write-Host "INDEX CONCURRENCY RESULT: $($result | ConvertTo-Json -Compress)"
+          @("### Index-only recording", '~~~json', $json, '~~~') | Add-Content $env:GITHUB_STEP_SUMMARY
+          if ($code -ne 0 -or $statusCode -ne 0 -or $recorded -ne 3 -or $status -notmatch 'Projects: 3/3') {
+            throw 'Recording incomplete or invalid; timings are not validated'
+          }
+          if ($peak -ne [int]$env:RECORDING_JOBS) {
+            throw "Expected $env:RECORDING_JOBS concurrent testhosts, observed $peak"
+          }
+      - name: Upload benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: index-benchmark-${{ matrix.os }}-jobs-${{ matrix.jobs }}
+          path: ${{ runner.temp }}/benchmark/
+          if-no-files-found: ignore
+          retention-days: 7

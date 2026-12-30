@@ -6,7 +6,7 @@ namespace GrayMoon.Impact.Core.Tests.Indexing;
 public sealed class RecordingBatchesTests
 {
     [Fact]
-    public void Only_disjoint_project_closures_share_a_batch()
+    public void Shared_dependencies_can_share_a_batch_after_serial_preparation()
     {
         static Project Create(string path) => new(path, new HashSet<string>(), [], true, false);
         var a = Create("A.csproj");
@@ -17,8 +17,8 @@ public sealed class RecordingBatchesTests
             [(a, 1, [a, common]), (b, 2, [b, common]), (c, 3, [c])];
         var batches = RecordingBatches.Create(input, 2).ToArray();
         Assert.Equal(2, batches.Length);
-        Assert.Equal(new[] { a, c }, batches[0].Select(item => item.Project));
-        Assert.Equal(b, Assert.Single(batches[1]).Project);
+        Assert.Equal(new[] { a, b }, batches[0].Select(item => item.Project));
+        Assert.Equal(c, Assert.Single(batches[1]).Project);
         Assert.Equal(3, RecordingBatches.Create(input, 1).Count());
     }
 }
