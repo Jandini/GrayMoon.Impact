@@ -5,6 +5,11 @@ on:
     branches: ["*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      record_graymoon:
+        description: 'After all tests and packaging pass, record a fresh GrayMoon main checkout (poc only)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -84,3 +89,10 @@ jobs:
           name: package
           path: artifacts/*.nupkg
           retention-days: 14
+
+  record-graymoon:
+    # An explicit opt-in only, and only after the entire validation matrix
+    # and package smoke test succeeded for this exact Impact revision.
+    if: github.event_name == 'workflow_dispatch' && inputs.record_graymoon && github.ref == 'refs/heads/poc'
+    needs: [test, package]
+    uses: ./.github/workflows/index-graymoon-poc.yml

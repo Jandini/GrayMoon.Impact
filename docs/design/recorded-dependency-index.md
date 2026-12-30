@@ -56,3 +56,12 @@ missing entry counts reject the recording. To preserve raw failure evidence,
 set `GRAYMOON_IMPACT_DIAGNOSTICS` to an external directory before indexing.
 This opt-in can retain local paths and test output. The POC CI job uploads
 recording, TRX, probe map and error diagnostics for failed projects.
+
+## Validation gate
+
+Pushes run the full cross-platform Impact build, regression suite, installation
+smoke tests, and packaging validation, without cloning GrayMoon. For a real
+GrayMoon recording, manually dispatch the Build workflow on `poc` with
+`record_graymoon: true`. The recording job depends on both the complete test
+matrix and packaging for the same revision; a failing prerequisite prevents
+the GrayMoon clone and recording.

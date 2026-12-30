@@ -1,13 +1,7 @@
 name: Record GrayMoon main (POC)
 
 on:
-  workflow_dispatch:
-  push:
-    branches: [poc]
-    paths:
-      - '.github/workflows/index-graymoon-poc.yml'
-      - 'src/GrayMoon.Impact.Recorder/**'
-      - 'src/GrayMoon.Impact.Core/Indexing/**'
+  workflow_call:
 
 permissions:
   contents: read
