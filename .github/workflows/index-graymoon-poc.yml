@@ -46,6 +46,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/GrayMoon"
           set +e
+          export GRAYMOON_IMPACT_DIAGNOSTICS="$RUNNER_TEMP/index-evidence"
           start=$SECONDS
           "$RUNNER_TEMP/impact/gm-impact" index 2>&1 | tee "$RUNNER_TEMP/graymoon-index.log"
           code=${PIPESTATUS[0]}
@@ -71,5 +72,6 @@ jobs:
             ${{ runner.temp }}/graymoon-status.log
             ${{ runner.temp }}/worker-control.log
             ${{ runner.temp }}/worker-control/*.trx
+            ${{ runner.temp }}/index-evidence/**
           if-no-files-found: ignore
           retention-days: 7

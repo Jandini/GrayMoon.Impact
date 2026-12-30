@@ -6,11 +6,14 @@ public static class Probe
     private static readonly object Gate = new();
     private static readonly Dictionary<string, HashSet<int>> Methods = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, HashSet<string>> Files = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, string> Names = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, Dictionary<int, int>> Entries = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, int> Counts = new(StringComparer.Ordinal);
     private static readonly HashSet<string> Unknown = new(StringComparer.Ordinal);
     private static readonly AsyncLocal<string?> Context = new();
     private static string? _active;
     private static Guid _activeId;
+    private static string? _lastCase;
     private static bool _shared;
     private static bool _invalid;
     private static bool _ended;
@@ -47,8 +50,16 @@ public static class Probe
         lock (Gate)
         {
             if (_ended) return;
+            // Some adapters report one start/end pair for a deferred theory
+            // with multiple result rows. Preserve the last case as a candidate
+            // when the next woven test entry occurs outside that pair.
+            var key = _active ?? _lastCase ?? Shared;
             _shared = false;
-            Hit(id);
+            Context.Value = key;
+            if (!Entries.TryGetValue(key, out var entries)) Entries[key] = new();
+            entries[id] = entries.GetValueOrDefault(id) + 1;
+            if (!Methods.TryGetValue(key, out var set)) Methods[key] = [];
+            set.Add(id);
         }
     }
 
@@ -80,19 +91,28 @@ public static class Probe
 
     // Context on a worker thread is not necessarily inherited from VSTest's callback.
     // An observed old context is shared; a missing context uses the serial active case.
-    private static string Scope() =>
-        _shared || Context.Value is { } previous && previous != _active ? Shared : _active ?? Shared;
+    private static string Scope()
+    {
+        if (_shared) return Shared;
+        if (Context.Value is { } previous)
+            return previous == _active || _active is null && previous == _lastCase ? previous : Shared;
+        return _active ?? Shared;
+    }
 
     internal static void Start(Guid id, string name)
     {
         lock (Gate)
         {
-            if (_active is not null || _ended || string.IsNullOrWhiteSpace(name)) _invalid = true;
+            if (_active is not null || _ended || id == Guid.Empty || string.IsNullOrWhiteSpace(name)) _invalid = true;
+            var key = id.ToString("D");
+            if (Names.TryGetValue(key, out var existing) && existing != name) _invalid = true;
+            Names[key] = name;
             _shared = false;
-            _active = name;
+            _active = key;
+            _lastCase = key;
             _activeId = id;
-            Context.Value = name;
-            Counts[name] = Counts.GetValueOrDefault(name) + 1;
+            Context.Value = key;
+            Counts[key] = Counts.GetValueOrDefault(key) + 1;
         }
     }
 
@@ -117,9 +137,11 @@ public static class Probe
             // Base64 encodes names and paths without delimiter ambiguity.
             static string Encode(string s) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(s));
             using var writer = new StreamWriter(path + ".tmp");
-            writer.WriteLine(_invalid ? "invalid" : "impact-recording-1");
-            foreach (var (name, count) in Counts)
-                writer.WriteLine($"T\t{Encode(name)}\t{count}");
+            writer.WriteLine(_invalid ? "invalid" : "impact-recording-2");
+            foreach (var (key, count) in Counts)
+                writer.WriteLine($"T\t{Encode(key)}\t{count}\t{Encode(Names[key])}");
+            foreach (var (key, entries) in Entries)
+                foreach (var (id, count) in entries) writer.WriteLine($"E\t{Encode(key)}\t{id}\t{count}");
             foreach (var (name, ids) in Methods)
                 foreach (var id in ids) writer.WriteLine($"M\t{Encode(name)}\t{id}");
             foreach (var (name, files) in Files)

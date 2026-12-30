@@ -145,13 +145,14 @@ public sealed class IndexBuilder(IProcessGate gate)
                 "/Logger:trx;LogFileName=impact-record.trx");
             var environment = new Dictionary<string, string?>(request.Environment) { ["GRAYMOON_IMPACT_RECORDING"] = record };
             var run = await gate.RunAsync(request with { Environment = environment, OutputLimit = 16 * 1024 * 1024 }, token).ConfigureAwait(false);
-            if (!run.Succeeded) throw new InvalidDataException("Instrumented tests failed: " + DotnetCommand.LastLines(run, 40));
             try
             {
+                if (!run.Succeeded) throw new InvalidDataException("Instrumented tests failed: " + DotnetCommand.LastLines(run, 40));
                 return RecordingReader.Read(project.Path, record, Path.Combine(staging, "impact-record.trx"), root, weaver.Sites);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                SaveDiagnostics(staging, project.Path, weaver.Sites, ex.Message);
                 throw new InvalidDataException(ex.Message + "\n" + DotnetCommand.LastLines(run, 40), ex);
             }
         }
@@ -160,6 +161,30 @@ public sealed class IndexBuilder(IProcessGate gate)
             try { Directory.Delete(staging, recursive: true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             { throw new InvalidDataException("Cannot remove recording output: " + staging, ex); }
+        }
+    }
+
+    // Opt in only: raw evidence can contain local file paths and test output.
+    private static void SaveDiagnostics(string staging, string project, IReadOnlyList<RecordingWeaver.Site> sites, string error)
+    {
+        var destination = Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_DIAGNOSTICS");
+        if (string.IsNullOrWhiteSpace(destination)) return;
+        try
+        {
+            var folder = Path.Combine(Path.GetFullPath(destination), Path.GetFileNameWithoutExtension(project) + "-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            foreach (var name in new[] { "impact-record.txt", "impact-record.trx" })
+                if (File.Exists(Path.Combine(staging, name)))
+                    File.Copy(Path.Combine(staging, name), Path.Combine(folder, name));
+            using var writer = new StreamWriter(Path.Combine(folder, "probe-map.tsv"));
+            static string Encode(string value) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value));
+            for (var id = 0; id < sites.Count; id++)
+                writer.WriteLine($"{id}\t{Encode(sites[id].Test ?? "")}\t{sites[id].IsTheory}\t{string.Join(',', sites[id].Sources.Select(Encode))}");
+            File.WriteAllText(Path.Combine(folder, "error.txt"), error);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            // Diagnostics must never replace the actual recording failure.
         }
     }
 

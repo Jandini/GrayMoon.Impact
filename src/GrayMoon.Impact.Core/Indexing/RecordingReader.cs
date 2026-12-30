@@ -10,8 +10,9 @@ internal static class RecordingReader
     {
         if (!File.Exists(path)) throw new InvalidDataException("Collector did not produce a complete recording.");
         using var reader = new StreamReader(path);
-        if (reader.ReadLine() != "impact-recording-1") throw new InvalidDataException("Invalid or overlapping test lifecycle.");
-        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (reader.ReadLine() != "impact-recording-2") throw new InvalidDataException("Invalid or overlapping test lifecycle.");
+        var cases = new Dictionary<string, RecordedCase>(StringComparer.Ordinal);
+        var entries = new Dictionary<string, Dictionary<int, int>>(StringComparer.Ordinal);
         var hits = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
         var paths = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var uncertain = new HashSet<string>(StringComparer.Ordinal);
@@ -24,8 +25,13 @@ internal static class RecordingReader
             var test = Decode(fields[1]);
             switch (fields[0])
             {
-                case "T" when fields.Length == 3:
-                    counts.Add(test, int.Parse(fields[2], System.Globalization.CultureInfo.InvariantCulture));
+                case "T" when fields.Length == 4:
+                    cases.Add(test, new RecordedCase(Decode(fields[3]), int.Parse(fields[2], System.Globalization.CultureInfo.InvariantCulture)));
+                    break;
+                case "E" when fields.Length == 4:
+                    if (!entries.TryGetValue(test, out var invocations)) entries[test] = invocations = new();
+                    invocations.Add(int.Parse(fields[2], System.Globalization.CultureInfo.InvariantCulture),
+                        int.Parse(fields[3], System.Globalization.CultureInfo.InvariantCulture));
                     break;
                 case "M" when fields.Length == 3:
                     if (!hits.TryGetValue(test, out var ids)) hits[test] = ids = [];
@@ -45,49 +51,43 @@ internal static class RecordingReader
         if (result.RunnerErrors.Count > 0 || result.Tests.Count == 0 ||
             result.Tests.Any(t => t.Status == TestResultStatus.Failed || t.ClassName is null || t.MethodName is null))
             throw new InvalidDataException("Recording requires a complete, passing test run with known identities.");
-        var actual = result.Tests.GroupBy(t => t.ClassName + "." + t.MethodName, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-        var executed = result.Tests.Where(t => t.Status == TestResultStatus.Passed)
-            .GroupBy(t => t.ClassName + "." + t.MethodName, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-        var skipped = result.Tests.Where(t => t.Status == TestResultStatus.Skipped)
-            .Select(t => t.ClassName + "." + t.MethodName).ToHashSet(StringComparer.Ordinal);
-        if (counts.Keys.Any(t => !actual.ContainsKey(t)) || actual.Any(t => !IndexStore.ValidName(t.Key) ||
-            counts.GetValueOrDefault(t.Key) < executed.GetValueOrDefault(t.Key) ||
-            counts.GetValueOrDefault(t.Key) > t.Value))
-            throw new InvalidDataException("Collector case identities did not reconcile with TRX.");
-
-        var testSites = sites.Select((s, id) => (s, id)).Where(x => x.s.Test is not null)
-            .ToDictionary(x => x.s.Test!, x => x.id, StringComparer.Ordinal);
-        if (testSites.Keys.Any(t => !actual.ContainsKey(t)) || executed.Any(t => !testSites.TryGetValue(t.Key, out var id) ||
-            !hits.TryGetValue(t.Key, out var observed) || !observed.Contains(id)))
-            throw new InvalidDataException("Test-entry probes did not reconcile with runner identities.");
-
-        if (hits.Keys.Concat(paths.Keys).Concat(uncertain).Any(t => t != "*" && !actual.ContainsKey(t)) ||
+        var identity = TestIdentityReconciler.Reconcile(cases, entries, result.Tests, sites);
+        var actual = identity.Methods;
+        if (hits.Keys.Concat(paths.Keys).Concat(uncertain).Any(key => key != "*" && !identity.ScopeMethods.ContainsKey(key)) ||
             hits.Values.SelectMany(x => x).Any(id => id < 0 || id >= sites.Count))
             throw new InvalidDataException("Unknown scope or probe identity.");
-        foreach (var (test, ids) in hits)
-            if (test != "*" && ids.Any(id => sites[id].Test is { } other && other != test))
-                throw new InvalidDataException("A test-entry probe was observed in the wrong test scope.");
 
-        uncertain.UnionWith(skipped);
+        // Union every case (including separately discovered parameter rows) into
+        // its canonical method. Shared fixture and initialization hits apply to all.
+        var methodHits = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
+        var methodPaths = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var methodUncertain = identity.Uncertain;
+        foreach (var (scope, method) in identity.ScopeMethods)
+        {
+            if (!methodHits.TryGetValue(method, out var methodIds)) methodHits[method] = methodIds = [];
+            methodIds.UnionWith(hits.GetValueOrDefault(scope) ?? []);
+            if (!methodPaths.TryGetValue(method, out var files)) methodPaths[method] = files = new(RepoPath.Comparer);
+            files.UnionWith(paths.GetValueOrDefault(scope) ?? []);
+            if (uncertain.Contains(scope)) methodUncertain.Add(method);
+        }
         var inverted = new Dictionary<string, HashSet<string>>(RepoPath.Comparer);
         foreach (var name in actual.Keys)
         {
-            var ids = hits.GetValueOrDefault(name) ?? [];
+            var ids = methodHits.GetValueOrDefault(name) ?? [];
             var shared = hits.GetValueOrDefault("*") ?? [];
             var dependencies = ids.Concat(shared).SelectMany(id => sites[id].Sources)
-                .Concat(paths.GetValueOrDefault(name) ?? [])
+                .Concat(methodPaths.GetValueOrDefault(name) ?? [])
                 .Concat(paths.GetValueOrDefault("*") ?? []);
             foreach (var dependency in dependencies)
             {
                 if (!inverted.TryGetValue(dependency, out var consumers)) inverted[dependency] = consumers = new(StringComparer.Ordinal);
                 consumers.Add(name);
             }
-            if (ids.Concat(shared).Any(id => sites[id].Sources.Length == 0)) uncertain.Add(name);
+            if (ids.Concat(shared).Any(id => sites[id].Sources.Length == 0)) methodUncertain.Add(name);
         }
         return new RecordedProject(project, actual,
             inverted.ToDictionary(pair => pair.Key, pair => pair.Value.Order(StringComparer.Ordinal).ToArray(), RepoPath.Comparer),
-            uncertain.Contains("*") ? actual.Keys.ToArray() : uncertain.ToArray());
+            uncertain.Contains("*") ? actual.Keys.ToArray() : methodUncertain.ToArray())
+            { Theories = identity.Theories.ToArray() };
     }
 }

@@ -28,7 +28,10 @@ internal sealed record ResultFile(IReadOnlyList<TestResult> Tests, IReadOnlyList
                 classes.GetValueOrDefault(result.Attribute("testId")?.Value ?? "")?.Attribute("className")?.Value,
                 Status(result.Attribute("outcome")?.Value),
                 result.Descendants(Namespace + "Message").FirstOrDefault()?.Value)
-                { MethodName = classes.GetValueOrDefault(result.Attribute("testId")?.Value ?? "")?.Attribute("name")?.Value })
+                {
+                    MethodName = classes.GetValueOrDefault(result.Attribute("testId")?.Value ?? "")?.Attribute("name")?.Value,
+                    CaseId = Guid.TryParse(result.Attribute("testId")?.Value, out var id) ? id : null,
+                })
             .ToList();
 
         var errors = summary.Descendants(Namespace + "RunInfo")

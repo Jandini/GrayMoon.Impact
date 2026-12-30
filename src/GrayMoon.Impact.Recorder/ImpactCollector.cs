@@ -12,7 +12,7 @@ public sealed class ImpactCollector : InProcDataCollection
     public void TestCaseStart(TestCaseStartArgs testCaseStartArgs)
     {
         if (testCaseStartArgs.TestCase is { } test)
-            Probe.Start(test.Id, test.FullyQualifiedName.Split('(', 2)[0]);
+            Probe.Start(test.Id, test.FullyQualifiedName);
         else Probe.Start(Guid.Empty, "");
     }
 

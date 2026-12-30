@@ -4,6 +4,7 @@ using System.Xml;
 using GrayMoon.Impact.Core.Processes;
 using GrayMoon.Impact.Core.Projects;
 using GrayMoon.Impact.Core.Selection;
+using GrayMoon.Impact.Core.Indexing;
 
 namespace GrayMoon.Impact.Core.Running;
 
@@ -46,7 +47,7 @@ public sealed partial class TestRunner(IProcessGate gate)
     {
         if (run.Status is not (ProjectRunStatus.Passed or ProjectRunStatus.TestsFailed)) return run;
         var actual = run.Tests.Where(test => test.ClassName is not null && test.MethodName is not null)
-            .GroupBy(test => test.ClassName + "." + test.MethodName, StringComparer.Ordinal)
+            .GroupBy(test => TestIdentity.Method(test)!, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
         var missing = selection.Methods.Where(pair => actual.GetValueOrDefault(pair.Key) < pair.Value).Select(pair => pair.Key).ToArray();
         if (missing.Length == 0) return run;

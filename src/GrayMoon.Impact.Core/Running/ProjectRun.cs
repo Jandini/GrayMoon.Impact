@@ -21,6 +21,7 @@ public sealed record TestCounts(int Total, int Passed, int Failed, int Skipped)
 public sealed record TestResult(string Name, string? ClassName, TestResultStatus Status, string? Message)
 {
     public string? MethodName { get; init; }
+    public Guid? CaseId { get; init; }
 }
 
 public enum TestResultStatus

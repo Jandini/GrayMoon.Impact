@@ -22,7 +22,10 @@ public sealed class IndexIntegrationTests
             public class Tests
             {
                 [Xunit.Fact] public void Dependent() => Xunit.Assert.Equal(1, Number.Get());
-                [Xunit.Fact] public void Reader() => Xunit.Assert.Equal("one",
+                [Xunit.Theory]
+                [Xunit.InlineData("one", 1)]
+                [Xunit.InlineData("one", 2)]
+                public void Reader(string expected, int row) => Xunit.Assert.Equal(expected,
                     System.IO.File.ReadAllText(System.IO.Path.Combine(System.AppContext.BaseDirectory, "../../../../app/data.js")));
                 [Xunit.Fact] public void Independent() => Xunit.Assert.True(true);
             }
@@ -40,6 +43,8 @@ public sealed class IndexIntegrationTests
             Assert.Equal(["Demo.Tests.Reader"], project.Dependencies["app/data.js"]);
             Assert.Equal(["Demo.Tests.Dependent"], project.Dependencies["app/Number.cs"]);
             Assert.Empty(project.Uncertain);
+            Assert.Equal(2, project.Tests["Demo.Tests.Reader"]);
+            Assert.Contains("Demo.Tests.Reader", project.Theories);
             Assert.Equal(3, project.Dependencies["tests/Tests.cs"].Length);
 
             git.Write("app/data.js", "two");
@@ -52,9 +57,9 @@ public sealed class IndexIntegrationTests
             Assert.NotNull(selection);
             Assert.Equal("Demo.Tests.Reader", Assert.Single(selection.Methods).Key);
             Assert.Equal(ImpactOutcome.TestsFailed, report.Outcome);
-            var executed = Assert.Single(Assert.Single(report.Runs!).Tests);
-            Assert.Equal("Demo.Tests", executed.ClassName);
-            Assert.Equal("Reader", executed.MethodName);
+            var executed = Assert.Single(report.Runs!).Tests;
+            Assert.Equal(2, executed.Count);
+            Assert.All(executed, row => Assert.Equal("Demo.Tests.Reader", TestIdentity.Method(row)));
 
             git.Write("app/data.js", "one");
             git.Write("app/Number.cs", "namespace Demo; public static class Number { public static int Get() => 2; }");

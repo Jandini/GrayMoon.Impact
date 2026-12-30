@@ -44,3 +44,15 @@ per-project partial index use and performance measurement are follow-up work.
 Local index storage is user-specific JSON, not a committed repository artifact.
 No server or daemon is required. Index creation runs repository code, just like
 a regular test run; use only trusted repositories.
+
+## Test identity reconciliation (index v3)
+
+The recorder scopes probes by VSTest case GUID and separately counts woven
+method entries. TRX testId joins results to cases; a canonical method name
+normalizes parameter suffixes, and the woven entry must corroborate the identity.
+Deferred theory rows may share one lifecycle case. All rows of a theory are
+selected together. Skipped rows remain uncertain; conflicting identities and
+missing entry counts reject the recording. To preserve raw failure evidence,
+set `GRAYMOON_IMPACT_DIAGNOSTICS` to an external directory before indexing.
+This opt-in can retain local paths and test output. The POC CI job uploads
+recording, TRX, probe map and error diagnostics for failed projects.

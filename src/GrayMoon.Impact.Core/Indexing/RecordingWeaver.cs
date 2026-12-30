@@ -6,7 +6,7 @@ namespace GrayMoon.Impact.Core.Indexing;
 /// <summary>Weaves only private output copies; never writes the developer's original DLLs.</summary>
 internal sealed class RecordingWeaver(string root, string recorder)
 {
-    internal sealed record Site(string[] Sources, string? Test);
+    internal sealed record Site(string[] Sources, string? Test, bool IsTheory = false);
     internal List<Site> Sites { get; } = [];
     private readonly DefaultAssemblyResolver _resolver = new();
 
@@ -72,7 +72,7 @@ internal sealed class RecordingWeaver(string root, string recorder)
                     a.AttributeType.FullName is "Xunit.FactAttribute" or "Xunit.TheoryAttribute")
                     ? type.FullName.Replace('/', '+') + "." + method.Name : null;
                 var id = Sites.Count;
-                Sites.Add(new Site(sources, test));
+                Sites.Add(new Site(sources, test, method.CustomAttributes.Any(a => a.AttributeType.FullName == "Xunit.TheoryAttribute")));
                 var il = method.Body.GetILProcessor();
                 var original = method.Body.Instructions.ToArray();
                 il.InsertBefore(original[0], il.Create(OpCodes.Ldc_I4, id));

@@ -9,5 +9,5 @@ public sealed record MethodSelection(string Filter, IReadOnlyDictionary<string, 
     internal string? OutputFingerprint { get; init; }
 
     public bool Contains(string? className, string? methodName) =>
-        className is not null && methodName is not null && Methods.ContainsKey(className + "." + methodName);
+        className is not null && methodName is not null && Methods.ContainsKey(GrayMoon.Impact.Core.Indexing.TestIdentity.Normalize(className + "." + methodName));
 }
