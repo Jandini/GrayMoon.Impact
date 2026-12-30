@@ -46,38 +46,12 @@ internal sealed class RecordingWeaver(string root, string recorder)
         var types = Types(module.Types).ToArray();
         var testAttributes = new XunitAttributeClassifier();
         var groups = new RecordingGroups(types, isTest, _fixtureTypes);
-        // Implicit constructors, auto-property accessors and compiler-generated
-        // helpers often have no visible sequence point of their own. Associate
-        // them with all known documents of the containing type (including partial
-        // declarations), then its enclosing type, rather than making every test
-        // that constructs an object uncertain about unrelated resources.
-        string[] Documents(MethodDefinition method) => method.DebugInformation.SequencePoints
-            .Select(p => p.Document.Url)
-            .Where(Path.IsPathFullyQualified)
-            .Select(p => RepoPath.FromFull(root, p))
-            .OfType<string>().Distinct(RepoPath.Comparer).ToArray();
-        var typeDocuments = types.ToDictionary(t => t,
-            t => t.Methods.SelectMany(Documents).Distinct(RepoPath.Comparer).ToArray());
-        var moduleDocuments = typeDocuments.Values.SelectMany(x => x)
-            .Distinct(RepoPath.Comparer).ToArray();
-
-        (string[] Paths, string Mapping) Sources(MethodDefinition method)
-        {
-            var direct = Documents(method);
-            if (direct.Length != 0) return (direct, "direct");
-            for (var owner = method.DeclaringType; owner is not null; owner = owner.DeclaringType)
-                if (typeDocuments.TryGetValue(owner, out var documents) && documents.Length != 0)
-                    return (documents, "type");
-            // Generated standalone helpers can lack any type-level symbols.
-            // A module-wide mapping is conservative for source changes, without
-            // incorrectly implying an unknown external resource dependency.
-            return (moduleDocuments, moduleDocuments.Length == 0 ? "unmapped" : "module");
-        }
+        var ownership = new SourceOwnership(root, types);
         foreach (var type in types)
         {
             foreach (var method in type.Methods.Where(m => m.HasBody && m.Body.Instructions.Count > 0))
             {
-                var (sources, mapping) = Sources(method);
+                var (sources, mapping) = ownership.For(method);
                 var infrastructure = mapping is "module" or "unmapped" && CompilerInfrastructure.IsInfrastructure(method);
                 if (infrastructure) { sources = []; mapping = "compiler-infrastructure"; }
                 var kind = isTest ? testAttributes.Classify(method) : XunitTestKind.None;

@@ -95,8 +95,10 @@ jobs:
               for r in rows:
                   if r["category"] == "summary":
                       print("OBSERVED TOTAL:", r["methods"], r["detail"])
-              for mapping in ("direct", "type", "module", "exact", "directory"):
-                  selected = [r for r in rows if r["mapping"] == mapping]
+                  elif r["category"] == "mapping-summary":
+                      print("MAPPING CONSUMERS:", r["mapping"], r["methods"])
+              for mapping in ("direct", "state-machine", "type", "module", "exact", "directory"):
+                  selected = [r for r in rows if r["category"] != "mapping-summary" and r["mapping"] == mapping]
                   print("MAPPING:", mapping, "reasons:", len(selected))
                   for r in sorted(selected, key=lambda r: -int(r["methods"]))[:12]:
                       print(r["methods"], r["scope"], r["detail"], r["sample"])
@@ -197,8 +199,10 @@ jobs:
           jq '{outcome,level,projects,execution:{counts:.execution.counts,projects:[.execution.projects[]? | {path,counts,durationMs}]},timingsMs}' \
             "$RUNNER_TEMP/selection/workspace-full.json" | tee "$RUNNER_TEMP/selection/workspace-full.summary.json"
           python3 - "$RUNNER_TEMP/selection" "$selective_code" "$full_code" <<'PY'
-          import json, sys, re
+          import json, sys
+          from collections import defaultdict
           from pathlib import Path
+          import xml.etree.ElementTree as ET
           root=Path(sys.argv[1])
           def metrics(label):
               report=json.loads((root/f"{label}.json").read_text())
@@ -213,8 +217,41 @@ jobs:
                           runMs=timings.get("tests"),rows=rows.get("total"),failed=rows.get("failed"),
                           projects=[dict(path=p["path"],durationMs=p.get("durationMs"),counts=p.get("counts"))
                                     for p in (report.get("execution") or {}).get("projects",[])])
+          def profile(directory):
+              ns={"t":"http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
+              totals=defaultdict(lambda: {"rows":0,"testSeconds":0.0})
+              branch=0
+              scripts=0
+              for file in sorted((root/directory).rglob("*.trx")):
+                  doc=ET.parse(file).getroot()
+                  definitions={}
+                  for test in doc.findall(".//t:TestDefinitions/t:UnitTest",ns):
+                      method=test.find("t:TestMethod",ns)
+                      if method is not None:
+                          definitions[test.get("id")]=method.get("className","")
+                  for row in doc.findall(".//t:Results/t:UnitTestResult",ns):
+                      cls=definitions.get(row.get("testId"),"")
+                      duration=0.0
+                      for part in row.get("duration","00:00:00").split(":"):
+                          duration=duration*60+float(part)
+                      totals[cls]["rows"]+=1
+                      totals[cls]["testSeconds"]+=duration
+                      if ".BranchActivity." in cls:
+                          branch+=1
+                          if cls.endswith("ScriptTests"): scripts+=1
+              slowest=[dict(testClass=cls,rows=values["rows"],testSeconds=round(values["testSeconds"],3))
+                       for cls,values in sorted(totals.items(),key=lambda item:-item[1]["testSeconds"])[:15]]
+              return dict(branchActivityRows=branch,branchActivityScriptRows=scripts,
+                          profiledRows=sum(v["rows"] for v in totals.values()),slowestClasses=slowest)
           indexed=metrics("workspace-run")
           full=metrics("workspace-full")
+          indexed_profile=profile("workspace-executed")
+          full_profile=profile("workspace-full-executed")
+          for metrics_row, profile_row in ((indexed,indexed_profile),(full,full_profile)):
+              metrics_row.update({k:profile_row[k] for k in ("branchActivityRows","branchActivityScriptRows","profiledRows")})
+          (root/"workspace-class-profiles.json").write_text(json.dumps(
+              dict(indexed=indexed_profile,full=full_profile),indent=2))
+          print("INDEXED SLOWEST CLASSES (sum of test durations, not wall time):",json.dumps(indexed_profile["slowestClasses"]))
           comparison=dict(indexed=indexed,fullWarmControl=full,
                           indexedExit=int(sys.argv[2]),fullExit=int(sys.argv[3]))
           if comparison["indexedExit"]==comparison["fullExit"]==0 and full["wallSeconds"]>0 and indexed["wallSeconds"]>0:
@@ -231,6 +268,7 @@ jobs:
           trap - EXIT
           test "$selective_code" -eq 0
           test "$full_code" -eq 0
+          jq -e '.indexed.branchActivityScriptRows == 0 and .fullWarmControl.branchActivityScriptRows > 0 and (.indexed.profiledRows == .indexed.rows) and (.fullWarmControl.profiledRows == .fullWarmControl.rows)' "$RUNNER_TEMP/selection/workspace-timing-comparison.json"
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v7

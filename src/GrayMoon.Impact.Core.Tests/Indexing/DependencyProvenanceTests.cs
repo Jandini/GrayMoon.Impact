@@ -29,6 +29,9 @@ public sealed class DependencyProvenanceTests
         trace.Write();
         var text = writer.ToString();
         Assert.Contains("summary\t2\tall\t\tapp/Service.cs", text);
+        Assert.Contains("mapping-summary\t0\tall\tmodule-only", text);
+        Assert.Contains("mapping-summary\t2\tall\tdirect", text);
+        Assert.Contains("mapping-summary\t1\tall\tmodule", text);
         Assert.Contains("managed\t2\tlocal/group\tdirect\tService.Call", text);
         Assert.Contains("managed\t1\tlocal/group\tmodule\tGenerated.Helper", text);
         Assert.Contains("resource\t1\tlocal/group\texact\tapp/Service.cs", text);

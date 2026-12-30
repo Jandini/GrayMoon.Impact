@@ -61,7 +61,7 @@ public sealed record DependencyIndex(int Version, string Root, string Commit, st
 
 public static class IndexStore
 {
-    public const int Version = 8;
+    public const int Version = 9;
 
     public static string Location(string root, string configuration)
     {

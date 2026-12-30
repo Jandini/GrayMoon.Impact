@@ -25,6 +25,7 @@ internal static class CompilerInfrastructure
         return type.Name == "<PrivateImplementationDetails>" &&
             method.DeclaringType == type && method.Name is
                 "InlineArrayElementRef" or "InlineArrayAsSpan" or "InlineArrayAsReadOnlySpan" or
-                "InlineArrayFirstElementRef" or "InlineArrayFirstElementRefReadOnly" or "InlineArrayElementRefReadOnly";
+                "InlineArrayFirstElementRef" or "InlineArrayFirstElementRefReadOnly" or "InlineArrayElementRefReadOnly" or
+                "ComputeStringHash";
     }
 }

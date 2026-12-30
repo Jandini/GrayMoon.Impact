@@ -335,3 +335,36 @@ The benchmark traces the actual workspace query source and repeats the
 same-run indexed/full timing comparison. The next priority depends on
 those measurements, not on arbitrary test exclusions. V8 requires rebuilding
 older recordings.
+
+## V9 source ownership for state machines
+
+V8's completed benchmark selected 1,349 methods and executed 2,268 of
+15,684 test rows, all passing, with no Branch Activity script rows.
+Wall time was 120.44 s versus 632.86 s for the full warm control (80.97%
+saved; 5.255x). App managed uncertainty was 17 of 6,289 methods and
+module-fallback provenance had fallen to 6,406 entries. The new evidence
+showed residual module-wide attribution from async kickoff methods whose
+PDB sequence points were emitted on nested MoveNext bodies, including
+VersionConsumerReader.LoadAsync (286 consumers). These counts overlap.
+
+V9 uses explicit AsyncStateMachineAttribute, IteratorStateMachineAttribute
+and AsyncIteratorStateMachineAttribute metadata to associate a kickoff
+method with the documents of its generated state machine, using only
+types in the same module. If no precise state machine mapping is available,
+the source document set of nested methods is propagated to their enclosing
+type before the existing type/module fallback. Unknown code retains
+conservative fallback; user code and continuations are still instrumented.
+Only the known source-less compiler-generated ComputeStringHash helper
+is added to the infrastructure exclusion. Existing compilation-closure
+checks and uncertainty policy are unchanged. V9 requires a fresh index.
+
+Tests cover async-only types, synchronous and asynchronous iterators,
+partial classes with separate async/sync source files, and an actual
+selective run after an async-only source modification. Provenance now
+reports distinct consumers per mapping category and module-only consumers.
+The real GrayMoon benchmark reports actual same-run full/selected Branch
+Activity rows, enforces zero script rows for the workspace edit, and
+profiles the slowest selected classes using summed TRX test durations
+(not elapsed wall clock). The complete suite and indexed run continue to
+use the same fresh GrayMoon main checkout; comparisons to older runs
+may involve different GrayMoon revisions and runner performance.

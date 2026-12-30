@@ -20,6 +20,8 @@ internal sealed class DependencyProvenance
     private readonly Dictionary<Reason, Count> _counts = new();
     private readonly HashSet<Reason> _shared;
     private int _observed;
+    private readonly Dictionary<string, int> _mappingCounts = new(StringComparer.Ordinal);
+    private int _moduleOnly;
 
     internal DependencyProvenance(TextWriter writer, string path, IReadOnlyList<RecordingWeaver.Site> sites,
         Dictionary<string, HashSet<int>> hits, Dictionary<string, HashSet<string>> paths,
@@ -62,7 +64,15 @@ internal sealed class DependencyProvenance
     {
         var reasons = new HashSet<Reason>();
         foreach (var scope in scopes) reasons.UnionWith(Reasons(scope));
-        if (_shared.Count != 0 || reasons.Count != 0) _observed++;
+        var all = new HashSet<Reason>(reasons);
+        all.UnionWith(_shared);
+        if (all.Count != 0)
+        {
+            _observed++;
+            foreach (var mapping in all.Select(reason => reason.Mapping).Distinct(StringComparer.Ordinal))
+                _mappingCounts[mapping] = _mappingCounts.GetValueOrDefault(mapping) + 1;
+            if (all.All(reason => reason.Mapping == "module")) _moduleOnly++;
+        }
         reasons.ExceptWith(_shared);
         foreach (var reason in reasons)
         {
@@ -76,6 +86,9 @@ internal sealed class DependencyProvenance
     {
         _writer.WriteLine("category\tmethods\tscope\tmapping\tdetail\tsample");
         _writer.WriteLine($"summary\t{_observed}\tall\t\t{_path}\t");
+        _writer.WriteLine($"mapping-summary\t{_moduleOnly}\tall\tmodule-only\t{_path}\t");
+        foreach (var (mapping, count) in _mappingCounts.OrderBy(p => p.Key, StringComparer.Ordinal))
+            _writer.WriteLine($"mapping-summary\t{count}\tall\t{mapping}\t{_path}\t");
         static string Clean(string value) => value.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
         foreach (var (reason, count) in _counts.OrderByDescending(p => p.Value.Methods).ThenBy(p => p.Key.Detail, StringComparer.Ordinal))
             _writer.WriteLine($"{reason.Category}\t{count.Methods}\t{(_shared.Contains(reason) ? "shared" : "local/group")}\t{reason.Mapping}\t{Clean(reason.Detail)}\t{Clean(count.Sample ?? "")}");

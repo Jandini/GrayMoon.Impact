@@ -16,6 +16,52 @@ public sealed class IndexIntegrationTests
         git.Write("app/App.csproj", Library());
         git.Write("app/Number.cs", "namespace Demo; public static class Number { public static int Get() => 1; }");
         git.Write("app/data.js", "one");
+        // These types have no ordinary source-bearing method on their outer
+        // type; the compiler emits the relevant sequence points on MoveNext.
+        git.Write("app/AsyncOnly.cs", """
+            namespace Demo;
+            public static class AsyncOnly
+            {
+                public static async System.Threading.Tasks.Task<int> ReadAsync()
+                {
+                    await System.Threading.Tasks.Task.Yield();
+                    return 42;
+                }
+            }
+            """);
+        git.Write("app/IteratorOnly.cs", """
+            namespace Demo;
+            public static class IteratorOnly
+            {
+                public static System.Collections.Generic.IEnumerable<int> Read()
+                {
+                    yield return 42;
+                }
+            }
+            """);
+        git.Write("app/AsyncIteratorOnly.cs", """
+            namespace Demo;
+            public static class AsyncIteratorOnly
+            {
+                public static async System.Collections.Generic.IAsyncEnumerable<int> ReadAsync()
+                {
+                    await System.Threading.Tasks.Task.Yield();
+                    yield return 42;
+                }
+            }
+            """);
+        git.Write("app/Partial.Sync.cs", "namespace Demo; public static partial class PartialService { public static int Read() => 1; }");
+        git.Write("app/Partial.Async.cs", """
+            namespace Demo;
+            public static partial class PartialService
+            {
+                public static async System.Threading.Tasks.Task<int> ReadAsync()
+                {
+                    await System.Threading.Tasks.Task.Yield();
+                    return 42;
+                }
+            }
+            """);
         git.Write("app/Collection.cs", """
             namespace Demo;
             [System.Runtime.CompilerServices.InlineArray(4)]
@@ -43,7 +89,7 @@ public sealed class IndexIntegrationTests
 
             public class Tests
             {
-                [DerivedFact] public void Dependent() => Xunit.Assert.Equal(1, Number.Get());
+                [DerivedFact] public void Dependent() { Xunit.Assert.Equal(1, Number.Get()); Xunit.Assert.Equal(1, PartialService.Read()); }
                 [DerivedTheory]
                 [Xunit.InlineData("one", 1)]
                 [Xunit.InlineData("one", 2)]
@@ -55,7 +101,16 @@ public sealed class IndexIntegrationTests
                     _ = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Linux);
                     _ = System.Reflection.Emit.OpCodes.Nop.Value;
                 }
-                [Xunit.Fact] public void Independent() { Xunit.Assert.Equal(1, Collection.Get()); Xunit.Assert.Equal(3, Collection.Create().Count); Xunit.Assert.Contains("42", Collection.Anonymous()); }
+                [Xunit.Fact] public async System.Threading.Tasks.Task Independent()
+                {
+                    Xunit.Assert.Equal(1, Collection.Get());
+                    Xunit.Assert.Equal(3, Collection.Create().Count);
+                    Xunit.Assert.Contains("42", Collection.Anonymous());
+                    Xunit.Assert.Equal(42, await AsyncOnly.ReadAsync());
+                    Xunit.Assert.Equal(42, System.Linq.Enumerable.Single(IteratorOnly.Read()));
+                    await foreach (var value in AsyncIteratorOnly.ReadAsync()) Xunit.Assert.Equal(42, value);
+                    Xunit.Assert.Equal(42, await PartialService.ReadAsync());
+                }
             }
             """);
         git.Commit();
@@ -71,6 +126,9 @@ public sealed class IndexIntegrationTests
             Assert.Equal(["Demo.Tests.Reader"], project.Dependencies["app/data.js"].Ids(project.TestCount).Select(id => project.Names[id]));
             Assert.Equal(["Demo.Tests.Dependent"], project.Dependencies["app/Number.cs"].Ids(project.TestCount).Select(id => project.Names[id]));
             Assert.Equal(["Demo.Tests.Independent"], project.Dependencies["app/Collection.cs"].Ids(project.TestCount).Select(id => project.Names[id]));
+            foreach (var source in new[] { "app/AsyncOnly.cs", "app/IteratorOnly.cs", "app/AsyncIteratorOnly.cs", "app/Partial.Async.cs" })
+                Assert.Equal(["Demo.Tests.Independent"], project.Dependencies[source].Ids(project.TestCount).Select(id => project.Names[id]));
+            Assert.Equal(["Demo.Tests.Dependent"], project.Dependencies["app/Partial.Sync.cs"].Ids(project.TestCount).Select(id => project.Names[id]));
             Assert.Equal(0, project.UncertainCount);
             Assert.Equal(0, project.ResourceUncertainCount);
             Assert.Equal(2, project.Counts[Array.IndexOf(project.Names, "Demo.Tests.Reader")]);
@@ -96,6 +154,26 @@ public sealed class IndexIntegrationTests
             var plan = await new ImpactPipeline(gate).ExecuteAsync(
                 new ImpactRequest(ImpactMode.Analyze, new AnalysisRequest(git.Root)) { UseRecordedIndex = true }, default);
             Assert.Equal("Demo.Tests.Dependent", Assert.Single(Assert.Single(plan.Analysis!.Plan.MethodSelections).Value.Methods).Key);
+
+            git.Write("app/Number.cs", "namespace Demo; public static class Number { public static int Get() => 1; }");
+            git.Write("app/AsyncOnly.cs", """
+                namespace Demo;
+                public static class AsyncOnly
+                {
+                    public static async System.Threading.Tasks.Task<int> ReadAsync()
+                    {
+                        await System.Threading.Tasks.Task.Yield();
+                        return 40 + 2;
+                    }
+                }
+                """);
+            var asyncRun = await new ImpactPipeline(gate).ExecuteAsync(
+                new ImpactRequest(ImpactMode.Run, new AnalysisRequest(git.Root) { AllowChanges = true })
+                { UseRecordedIndex = true }, default);
+            Assert.Equal(ImpactOutcome.Passed, asyncRun.Outcome);
+            Assert.Equal("Demo.Tests.Independent",
+                Assert.Single(Assert.Single(asyncRun.Analysis!.Plan.MethodSelections).Value.Methods).Key);
+            Assert.Equal("Demo.Tests.Independent", TestIdentity.Method(Assert.Single(Assert.Single(asyncRun.Runs!).Tests)));
         }
         finally { var path = IndexStore.Location(git.Root, "Debug"); if (File.Exists(path)) File.Delete(path); }
     }
