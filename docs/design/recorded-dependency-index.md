@@ -65,3 +65,7 @@ GrayMoon recording, manually dispatch the Build workflow on `poc` with
 `record_graymoon: true`. The recording job depends on both the complete test
 matrix and packaging for the same revision; a failing prerequisite prevents
 the GrayMoon clone and recording.
+
+An explicitly authorized push to `poc` with `[record-graymoon]` in the head
+commit message can also request this gated run, for clients that cannot
+manually dispatch workflows. Ordinary pushes remain validation-only.
