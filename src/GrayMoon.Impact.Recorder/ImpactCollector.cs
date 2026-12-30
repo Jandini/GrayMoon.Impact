@@ -6,21 +6,36 @@ namespace GrayMoon.Impact.Recorder;
 
 public sealed class ImpactCollector : InProcDataCollection
 {
+    private RecordingProgressWriter? _progress;
+
     public void Initialize(IDataCollectionSink dataCollectionSink) { }
-    public void TestSessionStart(TestSessionStartArgs testSessionStartArgs) { }
+    public void TestSessionStart(TestSessionStartArgs testSessionStartArgs)
+    {
+        var path = Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_RECORDING_PROGRESS");
+        if (!string.IsNullOrEmpty(path))
+        {
+            _progress = new RecordingProgressWriter(path);
+            _progress.StartSession();
+        }
+    }
 
     public void TestCaseStart(TestCaseStartArgs testCaseStartArgs)
     {
         if (testCaseStartArgs.TestCase is { } test)
             Probe.Start(test.Id, test.FullyQualifiedName);
         else Probe.Start(Guid.Empty, "");
+        _progress?.StartCase();
     }
 
-    public void TestCaseEnd(TestCaseEndArgs testCaseEndArgs) =>
+    public void TestCaseEnd(TestCaseEndArgs testCaseEndArgs)
+    {
         Probe.End(testCaseEndArgs.DataCollectionContext.TestCase?.Id ?? Guid.Empty);
+        _progress?.EndCase();
+    }
 
     public void TestSessionEnd(TestSessionEndArgs testSessionEndArgs)
     {
+        _progress?.EndSession();
         var path = Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_RECORDING");
         if (!string.IsNullOrEmpty(path)) Probe.Complete(path);
     }

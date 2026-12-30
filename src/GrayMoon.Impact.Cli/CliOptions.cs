@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
 using System.Globalization;
+using GrayMoon.Impact.Cli.Output;
 
 namespace GrayMoon.Impact.Cli;
 
@@ -28,6 +29,25 @@ internal sealed class CliOptions
     public Option<bool> MergeBase { get; } = new("--merge-base") { Description = "Compare with the merge base of the base and the target." };
 
     public Option<OutputFormat> Format { get; } = new("--format") { Description = "The output format. 'auto' uses 'rich' in a terminal, and 'plain' in CI or for a file.", HelpName = "auto|rich|plain|json", CustomParser = ParseFormat, DefaultValueFactory = _ => OutputFormat.Auto };
+
+    public Option<IndexProgressMode> IndexProgress { get; } = new("--progress")
+    {
+        Description = "Recording progress: auto (interactive terminal), plain (log lines), or none (existing summary messages only).",
+        HelpName = "auto|plain|none", DefaultValueFactory = _ => IndexProgressMode.Auto,
+        CustomParser = result => result.Tokens[0].Value.ToLowerInvariant() switch
+        {
+            "auto" => IndexProgressMode.Auto, "plain" => IndexProgressMode.Plain, "none" => IndexProgressMode.None,
+            _ => InvalidProgress(result),
+        },
+    };
+
+    private static IndexProgressMode InvalidProgress(ArgumentResult result)
+    {
+        result.AddError("Progress must be auto, plain or none.");
+        return IndexProgressMode.Auto;
+    }
+
+    public Option<bool> NoProgress { get; } = new("--no-progress") { Description = "Disable live recording progress (same as --progress none)." };
 
     public Option<bool> Quiet { get; } = new("--quiet", "-q") { Description = "Show only the comparison, the reasons, the warnings, the failures and the result." };
 

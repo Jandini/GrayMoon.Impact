@@ -113,6 +113,12 @@ public sealed class CommandLineTests : IDisposable
         var help = (await cli.RunAsync(["run", "--help"])).Out;
         Assert.Contains("--timeout", help);
         Assert.DoesNotContain("--level", help);
+        var indexHelp = (await cli.RunAsync(["index", "--help"])).Out;
+        Assert.Contains("--progress", indexHelp);
+        Assert.Contains("--no-progress", indexHelp);
+        var invalid = await cli.RunAsync(["index", "--progress", "unknown"]);
+        Assert.Equal(2, invalid.ExitCode);
+        Assert.Empty(invalid.Out);
     }
 
     private sealed class ClosedGate : IProcessGate

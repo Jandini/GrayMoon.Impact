@@ -16,8 +16,9 @@ public sealed record IndexBuildResult(string Path, int Projects, int Recorded, i
 public sealed class IndexBuilder(IProcessGate gate)
 {
     public async Task<IndexBuildResult> BuildAsync(string folder, string configuration, Action<string>? progress,
-        CancellationToken token)
+        CancellationToken token, Action<IndexRecordingProgress>? observe = null)
     {
+        observe?.Invoke(new(IndexRecordingPhase.Discovering));
         if (!configuration.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-' or '.'))
             throw new ImpactException(ImpactExitCode.CommandLine, "Unsupported configuration name.");
         var git = await GitAdapter.OpenAsync(gate, folder, token).ConfigureAwait(false);
@@ -36,23 +37,46 @@ public sealed class IndexBuilder(IProcessGate gate)
         var recorder = Path.Combine(AppContext.BaseDirectory, "GrayMoon.Impact.Recorder.dll");
         if (!File.Exists(recorder))
             throw new ImpactException(ImpactExitCode.Prerequisite, "Managed recording component is missing: " + recorder);
-        foreach (var project in projects)
+        var recordedMethods = 0;
+        for (var number = 0; number < projects.Length; number++)
         {
+            var project = projects[number];
+            var state = new IndexRecordingProgress(IndexRecordingPhase.Building)
+            {
+                Project = project.Path, ProjectNumber = number + 1, ProjectCount = projects.Length,
+                RecordedProjects = recordings.Count, FailedProjects = warnings.Count, RecordedMethods = recordedMethods,
+            };
             token.ThrowIfCancellationRequested();
             progress?.Invoke("Recording " + project.Path);
             try
             {
+                observe?.Invoke(state);
                 if (project.UsesMtp || project.TestFrameworkCount != 1)
                     throw new InvalidDataException("Only single-target xUnit/VSTest is supported.");
                 var closure = Closure(project, graph);
-                recordings.Add(await RecordAsync(git.Root, configuration, project, closure, recorder, progress, token).ConfigureAwait(false));
+                var recorded = await RecordAsync(git.Root, configuration, project, closure, recorder, progress,
+                    token, state, observe).ConfigureAwait(false);
+                recordings.Add(recorded);
+                recordedMethods += recorded.TestCount;
+                observe?.Invoke(state with
+                {
+                    Phase = IndexRecordingPhase.ProjectCompleted, RecordedProjects = recordings.Count,
+                    RecordedMethods = recordedMethods, Detail = $"{recorded.TestCount:N0} test methods recorded",
+                });
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 warnings.Add(project.Path + ": " + ex.Message);
                 progress?.Invoke(warnings[^1]);
+                observe?.Invoke(state with { Phase = IndexRecordingPhase.ProjectFailed, FailedProjects = warnings.Count });
             }
         }
+        var final = new IndexRecordingProgress(IndexRecordingPhase.Validating)
+        {
+            ProjectCount = projects.Length, RecordedProjects = recordings.Count,
+            FailedProjects = warnings.Count, RecordedMethods = recordedMethods,
+        };
+        observe?.Invoke(final);
         var after = await git.ReadChangeSetAsync(new ComparisonRequest(), token).ConfigureAwait(false);
         if (after.Comparison != before.Comparison || after.Files.Count != 0 ||
             await git.ReadFingerprintAsync(after, token).ConfigureAwait(false) != fingerprint)
@@ -61,7 +85,9 @@ public sealed class IndexBuilder(IProcessGate gate)
             throw new ImpactException(ImpactExitCode.Analysis, "No complete project recordings; index was not updated. " + string.Join("\n", warnings));
         var index = new DependencyIndex(IndexStore.Version, git.Root, before.Comparison.Head, configuration,
             projects.Select(p => p.Path).ToArray(), recordings.ToArray());
+        observe?.Invoke(final with { Phase = IndexRecordingPhase.WritingIndex });
         IndexStore.Write(index);
+        observe?.Invoke(final with { Phase = IndexRecordingPhase.Completed });
         progress?.Invoke($"Compact index: {new FileInfo(IndexStore.Location(git.Root, configuration)).Length:N0} bytes; " +
             $"{recordings.Sum(p => p.PostingBytes):N0} posting payload bytes.");
         return new IndexBuildResult(IndexStore.Location(git.Root, configuration), projects.Length,
@@ -86,13 +112,15 @@ public sealed class IndexBuilder(IProcessGate gate)
     }
 
     private async Task<RecordedProject> RecordAsync(string root, string configuration, Project project,
-        IReadOnlyList<Project> closure, string recorder, Action<string>? progress, CancellationToken token)
+        IReadOnlyList<Project> closure, string recorder, Action<string>? progress, CancellationToken token,
+        IndexRecordingProgress state, Action<IndexRecordingProgress>? observe)
     {
         var clock = Stopwatch.StartNew();
         var result = await gate.RunAsync(DotnetCommand.Create(root, null, "build", RepoPath.ToFull(root, project.Path),
             "--configuration", configuration, "--no-incremental", "--nologo"), token).ConfigureAwait(false);
         if (!result.Succeeded) throw new InvalidDataException("Build failed: " + DotnetCommand.LastLines(result));
         var buildMs = clock.ElapsedMilliseconds;
+        observe?.Invoke(state with { Phase = IndexRecordingPhase.EvaluatingOutputs });
         var outputs = new List<string>();
         foreach (var item in closure)
         {
@@ -116,6 +144,7 @@ public sealed class IndexBuilder(IProcessGate gate)
         Directory.CreateDirectory(staging);
         try
         {
+            observe?.Invoke(state with { Phase = IndexRecordingPhase.CopyingOutputs });
             CopyTree(output, staging, token);
             var runtime = Path.Combine(staging, Path.GetFileName(recorder));
             if (File.Exists(runtime)) throw new InvalidDataException("Recording component name conflicts with the target.");
@@ -123,9 +152,12 @@ public sealed class IndexBuilder(IProcessGate gate)
             AddRuntimeDependency(Path.ChangeExtension(Path.Combine(staging, Path.GetFileName(outputs[0])), ".deps.json"), runtime);
             var weaver = new RecordingWeaver(root, runtime);
             var names = new HashSet<string>(RepoPath.Comparer);
+            var woven = 0;
             foreach (var path in outputs)
             {
                 var name = Path.GetFileName(path);
+                observe?.Invoke(state with { Phase = IndexRecordingPhase.Weaving,
+                    Detail = $"Assembly {++woven}/{outputs.Count}: {name}" });
                 var copy = Path.Combine(staging, name);
                 if (!names.Add(name) || !File.Exists(copy) ||
                     GrayMoon.Impact.Core.Selection.FineGrained.AssemblyImpact.FileHash(copy) !=
@@ -149,11 +181,35 @@ public sealed class IndexBuilder(IProcessGate gate)
             var request = DotnetCommand.Create(root, null, "vstest", Path.Combine(staging, Path.GetFileName(outputs[0])),
                 "/Settings:" + settings, "/TestAdapterPath:" + staging, "/ResultsDirectory:" + staging,
                 "/Logger:trx;LogFileName=impact-record.trx");
-            var environment = new Dictionary<string, string?>(request.Environment) { ["GRAYMOON_IMPACT_RECORDING"] = record };
+            var progressPath = Path.Combine(staging, "impact-progress.txt");
+            var environment = new Dictionary<string, string?>(request.Environment)
+            {
+                ["GRAYMOON_IMPACT_RECORDING"] = record,
+                ["GRAYMOON_IMPACT_RECORDING_PROGRESS"] = observe is null ? null : progressPath,
+            };
             var executionStart = clock.ElapsedMilliseconds;
-            var run = await gate.RunAsync(request with { Environment = environment, OutputLimit = 16 * 1024 * 1024 }, token).ConfigureAwait(false);
+            var testState = state with { Phase = IndexRecordingPhase.RecordingTests };
+            observe?.Invoke(testState);
+            var execution = gate.RunAsync(request with { Environment = environment, OutputLimit = 16 * 1024 * 1024 }, token);
+            if (observe is not null)
+            {
+                (int Started, int Completed)? last = null;
+                void Update()
+                {
+                    var snapshot = RecordingProgressReader.Read(progressPath);
+                    if (snapshot is not { } counts || snapshot == last) return;
+                    if (last is { } previous && (counts.Started < previous.Started || counts.Completed < previous.Completed)) return;
+                    last = counts;
+                    observe(testState with { CasesStarted = counts.Started, CasesCompleted = counts.Completed });
+                }
+                while (await Task.WhenAny(execution, Task.Delay(1000, CancellationToken.None)).ConfigureAwait(false) != execution)
+                    Update();
+                Update();
+            }
+            var run = await execution.ConfigureAwait(false);
             var executionMs = clock.ElapsedMilliseconds - executionStart;
             var reconcileStart = clock.ElapsedMilliseconds;
+            observe?.Invoke(state with { Phase = IndexRecordingPhase.Reconciling });
             try
             {
                 if (!run.Succeeded) throw new InvalidDataException("Instrumented tests failed: " + DotnetCommand.LastLines(run, 40));

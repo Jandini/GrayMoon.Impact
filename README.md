@@ -68,6 +68,21 @@ gm-impact run --indexed
 gm-impact run --indexed --shadow
 ```
 
+Indexing shows live recording progress in interactive terminals: project count,
+current phase, elapsed time, instrumented assembly counts, and completed test
+case callbacks. A first recording has no reliable total or ETA; callbacks are
+not necessarily one-to-one with result rows or test methods. Redirected output
+and CI use plain phase messages and a heartbeat every ten seconds.
+
+```powershell
+gm-impact index --progress plain # stable non-interactive progress
+gm-impact index --no-progress    # original concise messages, no live telemetry
+gm-impact index --no-color       # no colors
+```
+
+Progress is written to stderr. The final stdout summary and index path are
+unchanged. This is diagnostic telemetry only, not a change to the index format.
+
 Indexing builds and weaves private copies of net10.0 xUnit/VSTest test outputs,
 records test-to-source-file and supported file-access dependencies, and writes
 a local, checkout/configuration-specific index. The indexed fast path uses Git

@@ -117,7 +117,15 @@ public sealed class IndexIntegrationTests
         var gate = new ProcessGate();
         try
         {
-            var recorded = await new IndexBuilder(gate).BuildAsync(git.Root, "Debug", null, default);
+            var events = new List<IndexRecordingProgress>();
+            var recorded = await new IndexBuilder(gate).BuildAsync(git.Root, "Debug", null, default, events.Add);
+            Assert.Equal(IndexRecordingPhase.Discovering, events[0].Phase);
+            Assert.Equal(IndexRecordingPhase.Completed, events[^1].Phase);
+            Assert.Equal(1, events[^1].RecordedProjects);
+            Assert.Equal(3, events[^1].RecordedMethods);
+            Assert.Contains(events, e => e.Phase == IndexRecordingPhase.Weaving);
+            Assert.Contains(events, e => e.Phase == IndexRecordingPhase.RecordingTests && e.CasesCompleted > 0);
+            Assert.Contains(events, e => e.Phase == IndexRecordingPhase.Reconciling);
             Assert.Equal(1, recorded.Recorded);
             Assert.Equal(3, recorded.Tests);
             var index = IndexStore.Read(git.Root, "Debug");
