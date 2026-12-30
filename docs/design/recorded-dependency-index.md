@@ -22,8 +22,11 @@ This initial slice targets net10.0 xUnit/VSTest and unsigned portable-PDB
 assemblies. It uses a managed recorder component and existing Cecil dependency;
 a separately packaged managed weaver and verified Native AOT selector are not
 yet delivered. Native AOT target instrumentation must happen before native
-compilation and is not implemented. Shared xUnit fixtures are currently rejected;
-parallel recording is disabled. Lifecycle evidence is checked against test
+compilation and is not implemented. Shared xUnit fixtures are recorded conservatively at project scope;
+parallel recording is disabled. Implicit methods without visible PDB sequence
+points inherit the known source documents of their declaring/enclosing type,
+with a module-wide source fallback for generated standalone helpers. Skipped
+cases remain uncertain. Lifecycle evidence is checked against test
 entry probes and TRX, but background work and shared static initialization can
 still produce ambiguous dependencies. Resource access supports selected direct
 one-string file/directory calls (including JavaScript read through .NET);

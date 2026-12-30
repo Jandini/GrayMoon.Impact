@@ -28,6 +28,33 @@ internal sealed class RecordingWeaver(string root, string recorder)
         var access = module.ImportReference(probe.Methods.Single(m => m.Name == "FileAccess"));
         var uncertain = module.ImportReference(probe.Methods.Single(m => m.Name == "Uncertain"));
         var types = Types(module.Types).ToArray();
+        // Implicit constructors, auto-property accessors and compiler-generated
+        // helpers often have no visible sequence point of their own. Associate
+        // them with all known documents of the containing type (including partial
+        // declarations), then its enclosing type, rather than making every test
+        // that constructs an object uncertain about unrelated resources.
+        string[] Documents(MethodDefinition method) => method.DebugInformation.SequencePoints
+            .Select(p => p.Document.Url)
+            .Where(Path.IsPathFullyQualified)
+            .Select(p => RepoPath.FromFull(root, p))
+            .OfType<string>().Distinct(RepoPath.Comparer).ToArray();
+        var typeDocuments = types.ToDictionary(t => t,
+            t => t.Methods.SelectMany(Documents).Distinct(RepoPath.Comparer).ToArray());
+        var moduleDocuments = typeDocuments.Values.SelectMany(x => x)
+            .Distinct(RepoPath.Comparer).ToArray();
+
+        string[] Sources(MethodDefinition method)
+        {
+            var direct = Documents(method);
+            if (direct.Length != 0) return direct;
+            for (var owner = method.DeclaringType; owner is not null; owner = owner.DeclaringType)
+                if (typeDocuments.TryGetValue(owner, out var documents) && documents.Length != 0)
+                    return documents;
+            // Generated standalone helpers can lack any type-level symbols.
+            // A module-wide mapping is conservative for source changes, without
+            // incorrectly implying an unknown external resource dependency.
+            return moduleDocuments;
+        }
         var fixtures = types.SelectMany(t => t.Interfaces)
             .Select(i => i.InterfaceType).OfType<GenericInstanceType>()
             .Where(i => i.ElementType.FullName is "Xunit.IClassFixture`1" or "Xunit.ICollectionFixture`1")
@@ -40,12 +67,7 @@ internal sealed class RecordingWeaver(string root, string recorder)
                 sharedFixture |= fixtures.Contains(owner.FullName);
             foreach (var method in type.Methods.Where(m => m.HasBody && m.Body.Instructions.Count > 0))
             {
-                var sources = method.DebugInformation.SequencePoints
-                    .Where(p => !p.IsHidden)
-                    .Select(p => p.Document.Url)
-                    .Where(Path.IsPathFullyQualified)
-                    .Select(p => RepoPath.FromFull(root, p))
-                    .OfType<string>().Distinct(RepoPath.Comparer).ToArray();
+                var sources = Sources(method);
                 var test = isTest && method.CustomAttributes.Any(a =>
                     a.AttributeType.FullName is "Xunit.FactAttribute" or "Xunit.TheoryAttribute")
                     ? type.FullName.Replace('/', '+') + "." + method.Name : null;

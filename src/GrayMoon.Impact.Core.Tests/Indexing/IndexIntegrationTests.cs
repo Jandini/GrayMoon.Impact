@@ -36,7 +36,11 @@ public sealed class IndexIntegrationTests
             Assert.Equal(3, recorded.Tests);
             var index = IndexStore.Read(git.Root, "Debug");
             Assert.NotNull(index);
-            Assert.Contains("Demo.Tests.Reader", Assert.Single(index.Recordings).Dependencies["app/data.js"]);
+            var project = Assert.Single(index.Recordings);
+            Assert.Equal(["Demo.Tests.Reader"], project.Dependencies["app/data.js"]);
+            Assert.Equal(["Demo.Tests.Dependent"], project.Dependencies["app/Number.cs"]);
+            Assert.Empty(project.Uncertain);
+            Assert.Equal(3, project.Dependencies["tests/Tests.cs"].Length);
 
             git.Write("app/data.js", "two");
             var report = await new ImpactPipeline(gate).ExecuteAsync(
@@ -48,7 +52,9 @@ public sealed class IndexIntegrationTests
             Assert.NotNull(selection);
             Assert.Equal("Demo.Tests.Reader", Assert.Single(selection.Methods).Key);
             Assert.Equal(ImpactOutcome.TestsFailed, report.Outcome);
-            Assert.Equal("Demo.Tests.Reader", Assert.Single(Assert.Single(report.Runs!).Tests).Name);
+            var executed = Assert.Single(Assert.Single(report.Runs!).Tests);
+            Assert.Equal("Demo.Tests", executed.ClassName);
+            Assert.Equal("Reader", executed.MethodName);
 
             git.Write("app/data.js", "one");
             git.Write("app/Number.cs", "namespace Demo; public static class Number { public static int Get() => 2; }");
