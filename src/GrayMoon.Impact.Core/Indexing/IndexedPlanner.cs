@@ -43,6 +43,7 @@ internal sealed class IndexedPlanner(IProcessGate gate)
         var projects = index.Projects.Select(path => new Project(path, new HashSet<string>(), [], true, false)).ToArray();
         var planned = new List<Project>();
         var filters = new Dictionary<string, MethodSelection>(RepoPath.Comparer);
+        var details = new List<ImpactWarning>();
         foreach (var project in projects)
         {
             var recorded = index.Recordings.Single(p => RepoPath.Comparer.Equals(p.Project, project.Path));
@@ -50,11 +51,12 @@ internal sealed class IndexedPlanner(IProcessGate gate)
             // Union compressed integer postings in one bitset, resolving names
             // only for selected methods. Lookups visit exact and ancestor paths.
             var selected = new BitArray(recorded.TestCount);
+            var observed = new BitArray(recorded.TestCount);
             foreach (var file in changes.Files)
             {
                 var managed = Path.GetExtension(file.Path).Equals(".cs", StringComparison.OrdinalIgnoreCase);
                 var postings = recorded.Lookup(file.Path).ToArray();
-                foreach (var posting in postings) posting.UnionInto(selected);
+                foreach (var posting in postings) posting.UnionInto(observed);
                 if (managed)
                 {
                     // Historical managed-code evidence is limited to the
@@ -68,9 +70,19 @@ internal sealed class IndexedPlanner(IProcessGate gate)
                     recorded.ResourceUncertain.UnionInto(selected);
                 }
             }
-            var selectedCount = 0;
-            foreach (bool value in selected)
-                if (value) selectedCount++;
+            static int Count(BitArray bits)
+            {
+                var count = 0;
+                foreach (bool value in bits) if (value) count++;
+                return count;
+            }
+            var observedCount = Count(observed);
+            var uncertainCount = Count(selected);
+            selected.Or(observed);
+            var selectedCount = Count(selected);
+            details.Add(new ImpactWarning("recorded-selection-detail", project.Path,
+                $"Observed: {observedCount}; uncertain candidates: {uncertainCount}; union: {selectedCount}/{recorded.TestCount}; " +
+                $"uncertainty-only: {selectedCount - observedCount}; execution: {(selectedCount == 0 ? "excluded" : selectedCount == recorded.TestCount ? "whole project" : "candidate method filter")}."));
             if (selectedCount == 0) continue;
             planned.Add(project);
             if (selectedCount == recorded.TestCount) continue;
@@ -89,15 +101,20 @@ internal sealed class IndexedPlanner(IProcessGate gate)
                 methods.Add(name, count);
             }
             var filter = filtersText.ToString();
-            if (filter.Length > 15000) continue;
+            if (filter.Length > 15000)
+            {
+                details.Add(new ImpactWarning("recorded-filter-limit", project.Path, "Candidate method filter exceeds the command-line limit; executing whole project."));
+                continue;
+            }
             filters.Add(project.Path, new MethodSelection(filter, methods, recorded.TestCount) { RequiresBuild = true });
         }
         var paths = planned.Select(p => p.Path).ToArray();
         var files = changes.Files.Select(file => new FileDecision(file, paths.Length > 0 ? FileEffect.Tests : FileEffect.NoTests,
             [], paths)).ToArray();
         var plan = new TestPlan(false, [], planned, files) { MethodSelections = filters };
-        var warnings = new[] { new ImpactWarning("experimental-recorded-index", "",
+        var warnings = new List<ImpactWarning> { new ImpactWarning("experimental-recorded-index", "",
             "Historical runtime evidence is provisional; C# selection uses recorded compilation ownership and observed reads. Newly reachable branches, changed DI wiring, external processes and unobserved resources may require wider execution. Run the full suite before merging.") };
+        warnings.AddRange(details);
         return new AnalysisResult(index.Root, changes, new ProjectGraph(projects, [], []), plan, warnings);
     }
 }

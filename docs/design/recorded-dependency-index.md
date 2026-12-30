@@ -244,3 +244,31 @@ and a real latency benefit are demonstrated.
 Implementation order: finish the current precision and real execution
 benchmark, then implement synchronous differential recording and publication,
 then assess whether background publication is worth its added complexity.
+
+## Precision investigation and v6
+
+GrayMoon v5 indexed 8,090 methods in 243 KiB, but all 6,117 App methods
+were managed-uncertain. The workspace query class benchmark ran the entire
+App project (12,063 passing rows). Source inspection confirms that pure
+Branch Activity Jint scripts load JavaScript directly and should normally
+be independent of the query service. Do not assume they are excluded merely
+because the project-level run passes.
+
+V6 adds a distinct call-site ID to each uncertain operation, preserving the
+calling method, target operation and source mapping. Optional diagnostics
+report each reason's scope and distinct consuming-method count, with samples,
+and identify module-wide/unmapped source fallbacks and identity uncertainty.
+The compact index does not contain these verbose diagnostics. Selection
+reports distinguish observed consumers, uncertainty-only additions, the union,
+and command-line filter overflow. The real benchmark reports actual Branch
+Activity/script rows.
+
+Exact path observations (including Directory.Exists) no longer match every
+descendant; enumerations retain conservative directory-prefix dependencies,
+encoded with a trailing slash. Supported read/scan overloads preserve their
+arguments through the inserted probe. Pure directory path queries, IL opcode
+metadata, platform detection and CollectionsMarshal.AsSpan are not opaque
+execution. Actual process launch, dynamic code generation and other native
+interop remain conservative. These changes address confirmed false-positive
+mechanisms; the precise cause of project-wide App uncertainty must be
+established from the next real recording's provenance. V5 requires reindexing.

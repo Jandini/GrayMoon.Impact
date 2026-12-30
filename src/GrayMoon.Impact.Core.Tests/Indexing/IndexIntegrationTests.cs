@@ -30,8 +30,14 @@ public sealed class IndexIntegrationTests
                 [DerivedTheory]
                 [Xunit.InlineData("one", 1)]
                 [Xunit.InlineData("one", 2)]
-                public void Reader(string expected, int row) => Xunit.Assert.Equal(expected,
-                    System.IO.File.ReadAllText(System.IO.Path.Combine(System.AppContext.BaseDirectory, "../../../../app/data.js")));
+                public void Reader(string expected, int row)
+                {
+                    var app = System.IO.Path.Combine(System.AppContext.BaseDirectory, "../../../../app");
+                    Xunit.Assert.True(System.IO.Directory.Exists(app));
+                    Xunit.Assert.Equal(expected, System.IO.File.ReadAllText(System.IO.Path.Combine(app, "data.js"), System.Text.Encoding.UTF8));
+                    _ = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Linux);
+                    _ = System.Reflection.Emit.OpCodes.Nop.Value;
+                }
                 [Xunit.Fact] public void Independent() => Xunit.Assert.True(true);
             }
             """);
@@ -48,6 +54,7 @@ public sealed class IndexIntegrationTests
             Assert.Equal(["Demo.Tests.Reader"], project.Dependencies["app/data.js"].Ids(project.TestCount).Select(id => project.Names[id]));
             Assert.Equal(["Demo.Tests.Dependent"], project.Dependencies["app/Number.cs"].Ids(project.TestCount).Select(id => project.Names[id]));
             Assert.Equal(0, project.UncertainCount);
+            Assert.Equal(0, project.ResourceUncertainCount);
             Assert.Equal(2, project.Counts[Array.IndexOf(project.Names, "Demo.Tests.Reader")]);
             Assert.Contains("Demo.Tests.Reader", project.Theories.Ids(project.TestCount).Select(id => project.Names[id]));
             Assert.Equal(3, project.Dependencies["tests/Tests.cs"].Count);
@@ -82,6 +89,7 @@ public sealed class IndexIntegrationTests
         git.Write("app/App.csproj", Library());
         git.Write("app/StaticHelper.cs", "namespace Demo; public static class StaticHelper { public static int Read() => 42; }");
         git.Write("app/StaticThing.cs", "namespace Demo; public static class StaticThing { public static readonly int Value = StaticHelper.Read(); public static int Get() => Value; }");
+        git.Write("app/fixture.txt", "fixture");
         git.Write("app/FixtureDependency.cs", "namespace Demo; public static class FixtureDependency { public static int Read() => 7; }");
         git.Write("app/Unrelated.cs", "namespace Demo; public static class Unrelated { public static int Read() => 1; }");
         git.Write("tests/Tests.csproj", Library(XunitOnVsTest + Reference("../app/App.csproj")));
@@ -89,7 +97,7 @@ public sealed class IndexIntegrationTests
             namespace Demo;
             public sealed class Fixture
             {
-                public Fixture() { Value = FixtureDependency.Read(); _ = System.IO.Directory.GetCurrentDirectory(); }
+                public Fixture() { Value = FixtureDependency.Read(); using var stream = System.IO.File.Open(System.IO.Path.Combine(System.AppContext.BaseDirectory, "../../../../app/fixture.txt"), System.IO.FileMode.Open); }
                 public int Value { get; }
                 public void Throw() => throw new System.InvalidOperationException();
             }

@@ -72,7 +72,7 @@ public sealed class CompactIndexTests
         var dependencies = new Dictionary<string, PostingSet>(RepoPath.Comparer);
         for (var i = 0; i < 400; i++) dependencies.Add($"src/shared/File{i:D4}.cs", all);
         dependencies.Add("src/activity/layout.js", PostingSet.Encode(size, [3, 73, 902]));
-        dependencies.Add("src/activity", PostingSet.Encode(size, [73, 110]));
+        dependencies.Add("src/activity/", PostingSet.Encode(size, [73, 110]));
         var project = new RecordedProject("tests/T.csproj", names, counts, dependencies,
             PostingSet.Encode(size, [11]), PostingSet.Encode(size, [73]));
         var index = new DependencyIndex(IndexStore.Version, folder.Path, new string('a', 40), "Debug",

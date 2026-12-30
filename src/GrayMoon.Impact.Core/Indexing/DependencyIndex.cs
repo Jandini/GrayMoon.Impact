@@ -39,7 +39,7 @@ public sealed class RecordedProject
     {
         if (Dependencies.TryGetValue(path, out var exact)) yield return exact;
         foreach (var folder in RepoPath.FoldersAbove(path))
-            if (folder.Length != 0 && Dependencies.TryGetValue(folder, out var posting)) yield return posting;
+            if (Dependencies.TryGetValue(folder.Length == 0 ? "./" : folder + "/", out var posting)) yield return posting;
     }
 
     // Test/support factory; normal recording builds integer postings directly.
@@ -61,7 +61,7 @@ public sealed record DependencyIndex(int Version, string Root, string Commit, st
 
 public static class IndexStore
 {
-    public const int Version = 5;
+    public const int Version = 6;
 
     public static string Location(string root, string configuration)
     {

@@ -63,6 +63,23 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
+      - name: Report uncertainty provenance
+        if: always()
+        shell: bash
+        run: |
+          python3 - "$RUNNER_TEMP/index-evidence" <<'PY'
+          import csv, sys
+          from pathlib import Path
+          for p in sorted(Path(sys.argv[1]).rglob("uncertainty.tsv")):
+              print("Uncertainty provenance:", p.parent.name)
+              with p.open() as f:
+                  rows = list(csv.DictReader(f, delimiter="\t"))
+              for category in ("managed", "resource", "unmapped", "module-fallback", "identity"):
+                  candidates = sorted((r for r in rows if r["category"] == category), key=lambda r: -int(r["methods"]))
+                  print(category, "reasons/scopes:", len(candidates))
+                  for r in candidates[:8]:
+                      print(r["methods"], r["scopeKind"], r["scope"], r["caller"], r["operation"], r["source"])
+          PY
       - name: Probe real JavaScript and C# selection
         shell: bash
         run: |
@@ -80,6 +97,7 @@ jobs:
               "$RUNNER_TEMP/impact/gm-impact" analyze --indexed --format json --no-color \
               > "$RUNNER_TEMP/selection/$label.json"
             jq -e 'any(.diagnostics[]; .code == "experimental-recorded-index")' "$RUNNER_TEMP/selection/$label.json"
+            jq -r '.diagnostics[] | select(.code == "recorded-selection-detail" or .code == "recorded-filter-limit") | .message' "$RUNNER_TEMP/selection/$label.json"
             jq '{level, projects, methodSelections: [.methodSelections[] | {project, discoveredMethods, selectedMethods: (.methods | length)}], timingsMs}' \
               "$RUNNER_TEMP/selection/$label.json" | tee "$RUNNER_TEMP/selection/$label.summary.json"
           )
@@ -110,6 +128,7 @@ jobs:
             "$RUNNER_TEMP/impact/gm-impact" run --indexed --format json --no-color \
             > "$RUNNER_TEMP/selection/workspace-run.json"
           jq -e 'any(.diagnostics[]; .code == "experimental-recorded-index")' "$RUNNER_TEMP/selection/workspace-run.json"
+          jq -r '.diagnostics[] | select(.code == "recorded-selection-detail" or .code == "recorded-filter-limit") | .message' "$RUNNER_TEMP/selection/workspace-run.json"
           jq '{outcome,level,projects,methodSelections:[.methodSelections[]|{project,discoveredMethods,selectedMethods:(.methods|length)}],execution,timingsMs}' \
             "$RUNNER_TEMP/selection/workspace-run.json" | tee "$RUNNER_TEMP/selection/workspace-run.summary.json"
           python3 - "$RUNNER_TEMP/selection" <<'PY'
@@ -136,6 +155,10 @@ jobs:
           print("Actual test rows:",len(records))
           print("Distinct executed methods:",len({(r["project"],r["method"]) for r in records}))
           print("Selected methods:",sum(len(s["methods"]) for s in report["methodSelections"]))
+          branch=[r for r in records if ".BranchActivity." in r["method"]]
+          scripts=[r for r in branch if "ScriptTests." in r["method"]]
+          print("Executed Branch Activity rows:",len(branch))
+          print("Executed Branch Activity script rows:",len(scripts))
           PY
           git restore --worktree -- "$path"
           test -z "$(git status --porcelain)"

@@ -6,17 +6,17 @@ namespace GrayMoon.Impact.Core.Indexing;
 internal static class RecordingReader
 {
     internal static RecordedProject Read(string project, string path, string trx, string root,
-        IReadOnlyList<RecordingWeaver.Site> sites)
+        IReadOnlyList<RecordingWeaver.Site> sites, TextWriter? provenance = null)
     {
         if (!File.Exists(path)) throw new InvalidDataException("Collector did not produce a complete recording.");
         using var reader = new StreamReader(path);
-        if (reader.ReadLine() != "impact-recording-3") throw new InvalidDataException("Invalid or overlapping test lifecycle.");
+        if (reader.ReadLine() != "impact-recording-4") throw new InvalidDataException("Invalid or overlapping test lifecycle.");
         var cases = new Dictionary<string, RecordedCase>(StringComparer.Ordinal);
         var entries = new Dictionary<string, Dictionary<int, int>>(StringComparer.Ordinal);
         var hits = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
         var paths = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        var uncertain = new HashSet<string>(StringComparer.Ordinal);
-        var resourceUncertain = new HashSet<string>(StringComparer.Ordinal);
+        var managedReasons = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
+        var resourceReasons = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
         var groupUses = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         static string Decode(string value) => Encoding.UTF8.GetString(Convert.FromBase64String(value));
         string? line;
@@ -39,13 +39,22 @@ internal static class RecordingReader
                     if (!hits.TryGetValue(test, out var ids)) hits[test] = ids = [];
                     ids.Add(int.Parse(fields[2], System.Globalization.CultureInfo.InvariantCulture));
                     break;
-                case "F" when fields.Length == 3:
+                case "F" or "D" when fields.Length == 3:
                     if (!paths.TryGetValue(test, out var files)) paths[test] = files = new(RepoPath.Comparer);
                     if (RepoPath.FromFull(root, Decode(fields[2])) is { Length: > 0 } relative)
-                        files.Add(relative.TrimEnd('/'));
+                    {
+                        relative = relative.TrimEnd('/');
+                        files.Add(fields[0] == "D" ? relative + "/" : relative);
+                    }
                     break;
-                case "U" when fields.Length == 2: uncertain.Add(test); break;
-                case "R" when fields.Length == 2: resourceUncertain.Add(test); break;
+                case "U" or "R" when fields.Length == 3:
+                    var reasons = fields[0] == "U" ? managedReasons : resourceReasons;
+                    if (!reasons.TryGetValue(test, out var reasonIds)) reasons[test] = reasonIds = [];
+                    var reason = int.Parse(fields[2], System.Globalization.CultureInfo.InvariantCulture);
+                    if (reason < 0 || reason >= sites.Count || sites[reason].Operation is null)
+                        throw new InvalidDataException("Unknown uncertainty reason.");
+                    reasonIds.Add(reason);
+                    break;
                 case "G" when fields.Length == 3:
                     if (!groupUses.TryGetValue(test, out var used)) groupUses[test] = used = new(StringComparer.Ordinal);
                     var group = Decode(fields[2]);
@@ -62,6 +71,8 @@ internal static class RecordingReader
             throw new InvalidDataException("Recording requires a complete, passing test run with known identities.");
         var identity = TestIdentityReconciler.Reconcile(cases, entries, result.Tests, sites);
         var actual = identity.Methods;
+        var uncertain = managedReasons.Keys.ToHashSet(StringComparer.Ordinal);
+        var resourceUncertain = resourceReasons.Keys.ToHashSet(StringComparer.Ordinal);
         var observedScopes = hits.Keys.Concat(paths.Keys).Concat(uncertain).Concat(resourceUncertain)
             .Concat(groupUses.Keys).Concat(groupUses.Values.SelectMany(x => x)).ToHashSet(StringComparer.Ordinal);
         if (observedScopes.Any(key => key != "*" && !key.StartsWith('@') && !identity.ScopeMethods.ContainsKey(key)) ||
@@ -86,6 +97,8 @@ internal static class RecordingReader
         var sharedPaths = shared.Paths;
         var sharedUnknown = shared.Unknown;
         var sharedResourceUnknown = shared.ResourceUnknown;
+        var trace = provenance is null ? null : new UncertaintyProvenance(provenance, sites, managedReasons,
+            resourceReasons, hits, sharedScopes, names.Length);
         var builders = new Dictionary<string, PostingBuilder>(RepoPath.Comparer);
         var unknown = new PostingBuilder(names.Length);
         var theories = new PostingBuilder(names.Length);
@@ -104,12 +117,14 @@ internal static class RecordingReader
             }
             var owned = evidence.Reachable(scopes[name], declaredGroups[name].SelectMany(x => x));
             owned.ExceptWith(sharedScopes);
+            trace?.Observe(name, owned, identity.Uncertain.Contains(name));
             var local = evidence.Collect(owned);
             isUnknown |= local.Unknown;
             foreach (var dependency in local.Paths) Add(dependency);
             if (!sharedResourceUnknown && local.ResourceUnknown) resourceUnknown.Add(id);
             if (!sharedUnknown && isUnknown) unknown.Add(id);
         }
+        trace?.Write();
         var postings = new Dictionary<string, PostingSet>(builders.Count + sharedPaths.Count, RepoPath.Comparer);
         foreach (var (dependency, builder) in builders)
             postings.Add(dependency, builder.Finish());

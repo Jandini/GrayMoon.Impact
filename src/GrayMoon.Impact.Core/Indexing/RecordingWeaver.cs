@@ -6,7 +6,8 @@ namespace GrayMoon.Impact.Core.Indexing;
 /// <summary>Weaves only private output copies; never writes the developer's original DLLs.</summary>
 internal sealed class RecordingWeaver(string root, string recorder)
 {
-    internal sealed record Site(string[] Sources, string? Test, bool IsTheory = false, string[]? Groups = null);
+    internal sealed record Site(string[] Sources, string? Test, bool IsTheory = false, string[]? Groups = null,
+        string? Caller = null, string? Operation = null, string? Mapping = null);
     internal List<Site> Sites { get; } = [];
     private readonly HashSet<string> _fixtureTypes = new(StringComparer.Ordinal);
 
@@ -39,6 +40,7 @@ internal sealed class RecordingWeaver(string root, string recorder)
         var exitGroup = module.ImportReference(probe.Methods.Single(m => m.Name == "ExitGroup"));
         var testHit = module.ImportReference(probe.Methods.Single(m => m.Name == "TestHit"));
         var access = module.ImportReference(probe.Methods.Single(m => m.Name == "FileAccess"));
+        var directoryAccess = module.ImportReference(probe.Methods.Single(m => m.Name == "DirectoryAccess"));
         var uncertain = module.ImportReference(probe.Methods.Single(m => m.Name == "Uncertain"));
         var resourceUnknown = module.ImportReference(probe.Methods.Single(m => m.Name == "ResourceUncertain"));
         var types = Types(module.Types).ToArray();
@@ -59,30 +61,31 @@ internal sealed class RecordingWeaver(string root, string recorder)
         var moduleDocuments = typeDocuments.Values.SelectMany(x => x)
             .Distinct(RepoPath.Comparer).ToArray();
 
-        string[] Sources(MethodDefinition method)
+        (string[] Paths, string Mapping) Sources(MethodDefinition method)
         {
             var direct = Documents(method);
-            if (direct.Length != 0) return direct;
+            if (direct.Length != 0) return (direct, "direct");
             for (var owner = method.DeclaringType; owner is not null; owner = owner.DeclaringType)
                 if (typeDocuments.TryGetValue(owner, out var documents) && documents.Length != 0)
-                    return documents;
+                    return (documents, "type");
             // Generated standalone helpers can lack any type-level symbols.
             // A module-wide mapping is conservative for source changes, without
             // incorrectly implying an unknown external resource dependency.
-            return moduleDocuments;
+            return (moduleDocuments, moduleDocuments.Length == 0 ? "unmapped" : "module");
         }
         foreach (var type in types)
         {
             foreach (var method in type.Methods.Where(m => m.HasBody && m.Body.Instructions.Count > 0))
             {
-                var sources = Sources(method);
+                var (sources, mapping) = Sources(method);
                 var kind = isTest ? testAttributes.Classify(method) : XunitTestKind.None;
                 var test = kind != XunitTestKind.None
                     ? type.FullName.Replace('/', '+') + "." + method.Name : null;
                 var id = Sites.Count;
                 var il = method.Body.GetILProcessor();
                 var original = method.Body.Instructions.ToArray();
-                Sites.Add(new Site(sources, test, kind == XunitTestKind.Theory, groups.Uses(method, test is not null, original)));
+                Sites.Add(new Site(sources, test, kind == XunitTestKind.Theory, groups.Uses(method, test is not null, original),
+                    method.FullName, Mapping: mapping));
                 var entry = il.Create(OpCodes.Ldc_I4, id);
                 il.InsertBefore(original[0], entry);
                 il.InsertBefore(original[0], il.Create(OpCodes.Call, test is not null ? testHit : hit));
@@ -93,33 +96,27 @@ internal sealed class RecordingWeaver(string root, string recorder)
                 {
                     if (instruction.OpCode.Code is not (Code.Call or Code.Callvirt or Code.Newobj) ||
                         instruction.Operand is not MethodReference target) continue;
-                    var name = target.DeclaringType.FullName;
-                    if (instruction.OpCode.Code == Code.Call && !target.HasThis &&
-                        target.Parameters.Count == 1 && target.Parameters[0].ParameterType.FullName == "System.String" &&
-                        name is "System.IO.File" or "System.IO.Directory" &&
-                        target.Name is "ReadAllText" or "ReadAllBytes" or "ReadAllLines" or "OpenRead" or
-                            "Exists" or "EnumerateFiles" or "GetFiles" or "EnumerateDirectories" or "GetDirectories" &&
-                        instruction.Previous?.OpCode.OpCodeType != OpCodeType.Prefix)
+                    var kindOfCall = RecordingOperation.Classify(target, instruction.OpCode.Code);
+                    if (kindOfCall == RecordingOperation.Kind.None) continue;
+                    if (instruction.Previous?.OpCode.OpCodeType == OpCodeType.Prefix)
+                        throw new InvalidDataException("Unsupported prefixed resource call.");
+                    var reason = Sites.Count;
+                    Sites.Add(new Site(sources, null, Caller: method.FullName,
+                        Operation: target.FullName, Mapping: mapping));
+                    if (kindOfCall is RecordingOperation.Kind.FilePath or RecordingOperation.Kind.DirectoryPath)
                     {
-                        var call = il.Create(OpCodes.Call, target);
-                        instruction.OpCode = OpCodes.Dup;
-                        instruction.Operand = null;
-                        var record = il.Create(OpCodes.Call, access);
-                        il.InsertAfter(instruction, record);
-                        il.InsertAfter(record, call);
+                        RecordingOperation.WeavePath(method, il, instruction, target, reason,
+                            kindOfCall == RecordingOperation.Kind.FilePath ? access : directoryAccess);
                     }
-                    else if (name is "System.IO.File" or "System.IO.Directory" or "System.IO.FileStream" or
-                        "System.IO.StreamReader" || name == "System.Diagnostics.Process" && target.Name == "Start" ||
-                        name.StartsWith("System.Reflection.Emit.", StringComparison.Ordinal) ||
-                        name.StartsWith("System.Runtime.InteropServices.", StringComparison.Ordinal))
+                    else
                     {
-                        if (instruction.Previous?.OpCode.OpCodeType == OpCodeType.Prefix)
-                            throw new InvalidDataException("Unsupported prefixed resource call.");
                         var call = il.Create(instruction.OpCode, target);
-                        instruction.OpCode = OpCodes.Call;
-                        instruction.Operand = name is "System.IO.File" or "System.IO.Directory" or "System.IO.FileStream" or "System.IO.StreamReader"
-                            ? resourceUnknown : uncertain;
-                        il.InsertAfter(instruction, call);
+                        instruction.OpCode = OpCodes.Ldc_I4;
+                        instruction.Operand = reason;
+                        var marker = il.Create(OpCodes.Call, kindOfCall == RecordingOperation.Kind.ResourceUnknown
+                            ? resourceUnknown : uncertain);
+                        il.InsertAfter(instruction, marker);
+                        il.InsertAfter(marker, call);
                     }
                 }
                 if (groups.Scope(method) is { } group)

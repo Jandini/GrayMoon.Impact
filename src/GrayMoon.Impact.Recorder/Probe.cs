@@ -9,8 +9,9 @@ public static class Probe
     private static readonly Dictionary<string, string> Names = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, Dictionary<int, int>> Entries = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, int> Counts = new(StringComparer.Ordinal);
-    private static readonly HashSet<string> Unknown = new(StringComparer.Ordinal);
-    private static readonly HashSet<string> ResourceUnknown = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, HashSet<int>> Unknown = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, HashSet<int>> ResourceUnknown = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, HashSet<string>> Directories = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, HashSet<string>> Groups = new(StringComparer.Ordinal);
     private static readonly AsyncLocal<string?> Group = new();
     private static readonly AsyncLocal<string?> Context = new();
@@ -73,7 +74,11 @@ public static class Probe
         }
     }
 
-    public static void FileAccess(string? path)
+    public static void FileAccess(string? path, int reason) => RecordPath(path, reason, Files);
+
+    public static void DirectoryAccess(string? path, int reason) => RecordPath(path, reason, Directories);
+
+    private static void RecordPath(string? path, int reason, Dictionary<string, HashSet<string>> destination)
     {
         if (path is null) return;
         lock (Gate)
@@ -83,26 +88,32 @@ public static class Probe
             try
             {
                 var full = Path.GetFullPath(path);
-                if (!Files.TryGetValue(key, out var set)) Files[key] = set = new(StringComparer.Ordinal);
+                if (!destination.TryGetValue(key, out var set)) destination[key] = set = new(StringComparer.Ordinal);
                 set.Add(full);
             }
             catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
             {
-                ResourceUnknown.Add(key);
+                AddReason(ResourceUnknown, key, reason);
             }
         }
     }
 
-    public static void Uncertain()
+    public static void Uncertain(int reason)
     {
         lock (Gate)
-            if (!_ended) Unknown.Add(Scope());
+            if (!_ended) AddReason(Unknown, Scope(), reason);
     }
 
-    public static void ResourceUncertain()
+    public static void ResourceUncertain(int reason)
     {
         lock (Gate)
-            if (!_ended) ResourceUnknown.Add(Scope());
+            if (!_ended) AddReason(ResourceUnknown, Scope(), reason);
+    }
+
+    private static void AddReason(Dictionary<string, HashSet<int>> reasons, string scope, int reason)
+    {
+        if (!reasons.TryGetValue(scope, out var ids)) reasons[scope] = ids = [];
+        ids.Add(reason);
     }
 
     // A stale context that overlaps a different active case is still shared.
@@ -151,7 +162,7 @@ public static class Probe
             // Base64 encodes names and paths without delimiter ambiguity.
             static string Encode(string s) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(s));
             using var writer = new StreamWriter(path + ".tmp");
-            writer.WriteLine(_invalid ? "invalid" : "impact-recording-3");
+            writer.WriteLine(_invalid ? "invalid" : "impact-recording-4");
             foreach (var (key, count) in Counts)
                 writer.WriteLine($"T\t{Encode(key)}\t{count}\t{Encode(Names[key])}");
             foreach (var (key, entries) in Entries)
@@ -160,8 +171,12 @@ public static class Probe
                 foreach (var id in ids) writer.WriteLine($"M\t{Encode(name)}\t{id}");
             foreach (var (name, files) in Files)
                 foreach (var file in files) writer.WriteLine($"F\t{Encode(name)}\t{Encode(file)}");
-            foreach (var name in Unknown) writer.WriteLine($"U\t{Encode(name)}");
-            foreach (var name in ResourceUnknown) writer.WriteLine($"R\t{Encode(name)}");
+            foreach (var (name, paths) in Directories)
+                foreach (var path in paths) writer.WriteLine($"D\t{Encode(name)}\t{Encode(path)}");
+            foreach (var (name, ids) in Unknown)
+                foreach (var id in ids) writer.WriteLine($"U\t{Encode(name)}\t{id}");
+            foreach (var (name, ids) in ResourceUnknown)
+                foreach (var id in ids) writer.WriteLine($"R\t{Encode(name)}\t{id}");
             foreach (var (owner, groups) in Groups)
                 foreach (var group in groups) writer.WriteLine($"G\t{Encode(owner)}\t{Encode(group)}");
             writer.WriteLine("end");

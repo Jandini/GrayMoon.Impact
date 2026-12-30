@@ -150,7 +150,10 @@ public sealed class IndexBuilder(IProcessGate gate)
             try
             {
                 if (!run.Succeeded) throw new InvalidDataException("Instrumented tests failed: " + DotnetCommand.LastLines(run, 40));
-                var recorded = RecordingReader.Read(project.Path, record, Path.Combine(staging, "impact-record.trx"), root, weaver.Sites);
+                RecordedProject recorded;
+                using (var provenance = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_DIAGNOSTICS"))
+                    ? null : new StreamWriter(Path.Combine(staging, "uncertainty.tsv")))
+                    recorded = RecordingReader.Read(project.Path, record, Path.Combine(staging, "impact-record.trx"), root, weaver.Sites, provenance);
                 // Keep a concise success report for diagnosing precision regressions.
                 SaveDiagnostics(staging, project.Path, weaver.Sites,
                     $"Methods: {recorded.TestCount}; managed uncertain: {recorded.UncertainCount}; resource uncertain: {recorded.ResourceUncertainCount}", success: true);
@@ -179,7 +182,7 @@ public sealed class IndexBuilder(IProcessGate gate)
         {
             var folder = Path.Combine(Path.GetFullPath(destination), Path.GetFileNameWithoutExtension(project) + "-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
-            foreach (var name in success ? new[] { "impact-record.trx" } : new[] { "impact-record.txt", "impact-record.trx" })
+            foreach (var name in success ? new[] { "impact-record.trx", "uncertainty.tsv" } : new[] { "impact-record.txt", "impact-record.trx", "uncertainty.tsv" })
                 if (File.Exists(Path.Combine(staging, name)))
                     File.Copy(Path.Combine(staging, name), Path.Combine(folder, name));
             File.WriteAllText(Path.Combine(folder, "summary.txt"), error);
@@ -187,7 +190,7 @@ public sealed class IndexBuilder(IProcessGate gate)
             using var writer = new StreamWriter(Path.Combine(folder, "probe-map.tsv"));
             static string Encode(string value) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value));
             for (var id = 0; id < sites.Count; id++)
-                writer.WriteLine($"{id}\t{Encode(sites[id].Test ?? "")}\t{sites[id].IsTheory}\t{string.Join(',', sites[id].Sources.Select(Encode))}");
+                writer.WriteLine($"{id}\t{Encode(sites[id].Test ?? "")}\t{sites[id].IsTheory}\t{string.Join(',', sites[id].Sources.Select(Encode))}\t{Encode(sites[id].Caller ?? "")}\t{Encode(sites[id].Operation ?? "")}\t{sites[id].Mapping}");
             File.WriteAllText(Path.Combine(folder, "error.txt"), error);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)

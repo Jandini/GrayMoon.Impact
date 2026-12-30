@@ -7,7 +7,7 @@ public sealed class IndexedPlannerTests
 {
     private static DependencyIndex Index => new(IndexStore.Version, "/repo", "base", "Debug", ["tests/T.csproj"],
         [RecordedProject.FromNames("tests/T.csproj", new() { ["N.T.A"] = 1, ["N.T.B"] = 1 },
-            new() { ["app/Number.cs"] = ["N.T.A"], ["app/js"] = ["N.T.B"] }, [])]);
+            new() { ["app/Number.cs"] = ["N.T.A"], ["app/js/"] = ["N.T.B"] }, [])]);
 
     private static ChangeSet Change(string path, ChangeKind kind = ChangeKind.Modified) =>
         new(new("base", "base", true, false), [new(path, kind)], []);
@@ -18,6 +18,17 @@ public sealed class IndexedPlannerTests
         var plan = IndexedPlanner.Select(Index, Change("app/js/layout.js"));
         Assert.NotNull(plan);
         Assert.Equal("N.T.B", Assert.Single(Assert.Single(plan.Plan.MethodSelections).Value.Methods).Key);
+    }
+
+    [Fact]
+    public void Exact_directory_observation_does_not_match_descendants()
+    {
+        var p = RecordedProject.FromNames("tests/T.csproj", new() { ["N.T.A"] = 1, ["N.T.B"] = 1 },
+            new() { ["app"] = ["N.T.B"], ["app/Number.cs"] = ["N.T.A"] }, []);
+        var index = new DependencyIndex(IndexStore.Version, "/repo", "base", "Debug", [p.Project], [p]);
+        var plan = IndexedPlanner.Select(index, Change("app/Number.cs"));
+        Assert.NotNull(plan);
+        Assert.Equal("N.T.A", Assert.Single(Assert.Single(plan.Plan.MethodSelections).Value.Methods).Key);
     }
 
     [Fact]
