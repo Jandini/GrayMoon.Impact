@@ -2,7 +2,7 @@
 
 **Public POC tracker — anonymous cohort identifiers only.** Named repository inventory, exact source scenarios and raw evidence are maintained separately in a private companion. IDs are opaque; do not publish the mapping, repository identifiers, private commit hashes, test names, fixture details or raw logs here.
 
-GrayMoon v9 is the current benchmark gate. Cross-platform regression tests and package validation passed; real recording was in progress at tracker creation. No external benchmark timings have been measured yet.
+GrayMoon v9 is the current benchmark gate. Cross-platform regression tests and package validation passed; real recording completed and indexed execution passed (82.96 s, 1,190 rows). The full control failed one test; formal speedup validation is pending. All previously inaccessible cohorts are now readable. External benchmark execution remains deferred; no external benchmark timings have been measured yet.
 
 ## Repository progress
 
@@ -13,7 +13,7 @@ Inventory is preliminary, not complete test-project or code review. For each eli
 | C01 | Inventory + representative code/test review | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
 | C02 | Inventory + representative code/test review | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
 | C03 | Inventory + representative code/test review | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
-| C04 | Access blocked | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
+| C04 | Inventory + representative code/test review | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
 | C05 | Inventory + representative code/test review | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
 | C06 | Inventory + representative code/test review | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
 | C07 | Inventory + representative code/test review | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
@@ -37,10 +37,10 @@ Inventory is preliminary, not complete test-project or code review. For each eli
 | C25 | Inventory + representative code/test review | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
 | C26 | Executable smoke adapter required | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
 | C27 | Inventory + representative code/test review | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
-| C28 | Access blocked | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
+| C28 | Inventory + representative code/test review | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
 | C29 | Inventory + representative code/test review | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
-| C30 | Access blocked | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
-| C31 | Access blocked | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
+| C30 | Inventory + representative code/test review | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
+| C31 | Inventory + representative code/test review | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
 | C32 | Workspace orchestration; separate scope | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
 | C33 | Archived; explicit opt-in only | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
 
