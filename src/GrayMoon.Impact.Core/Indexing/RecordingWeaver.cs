@@ -15,8 +15,15 @@ internal sealed class RecordingWeaver(string root, string recorder)
         // process's load context. Dispose the resolver to release dependency DLLs.
         using var resolver = new DefaultAssemblyResolver();
         resolver.AddSearchDirectory(Path.GetDirectoryName(path)!);
-        var runtimeDirectory = Path.GetDirectoryName(typeof(object).Assembly.Location);
-        if (!string.IsNullOrEmpty(runtimeDirectory)) resolver.AddSearchDirectory(runtimeDirectory);
+        // TPA paths are available for framework-dependent hosts without using
+        // Assembly.Location, which is unsupported for bundled assemblies.
+        resolver.AddSearchDirectory(AppContext.BaseDirectory);
+        if (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is string platformAssemblies)
+        {
+            var directories = platformAssemblies.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .Select(Path.GetDirectoryName).OfType<string>().Distinct(RepoPath.Comparer);
+            foreach (var directory in directories) resolver.AddSearchDirectory(directory);
+        }
         using var runtime = ModuleDefinition.ReadModule(recorder);
         var probe = runtime.Types.Single(t => t.FullName == "GrayMoon.Impact.Recorder.Probe");
         using var module = ModuleDefinition.ReadModule(path, new ReaderParameters
