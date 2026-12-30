@@ -69,3 +69,38 @@ the GrayMoon clone and recording.
 An explicitly authorized push to `poc` with `[record-graymoon]` in the head
 commit message can also request this gated run, for clients that cannot
 manually dispatch workflows. Ordinary pushes remain validation-only.
+
+## Compact index v4
+
+The .gmi format replaces the repeated-name JSON v3 index. It is a read-mostly,
+versioned binary snapshot, not a general-purpose database.
+
+- Global project and dependency-path dictionaries; sorted project-local method
+  dictionaries and varint result counts. Names are stored once in the relevant
+  dictionary and never embedded in dependency postings.
+- Each posting is an immutable integer set. The encoder chooses the smallest
+  payload among delta varints, gap/run-length pairs and dense bitmaps; empty and
+  universal sets have no payload. Shared dependencies are represented by a
+  universal set and never expanded into per-method name lists.
+- Recording appends ascending IDs into adaptive builders, promoting sparse
+  integer buffers into bitmaps before their payload exceeds a dense bitmap.
+  Only one method's cases are visited at a time during inversion.
+- Selection looks up the exact path and its ancestors in per-project hash
+  dictionaries, unions postings and uncertainty into a bitset and resolves
+  names only when constructing the bounded VSTest filter.
+- The binary payload is streamed through Brotli, with a SHA-256 checksum and
+  format magic. Decoding checks dictionary uniqueness, counts, posting bounds,
+  truncation and a bounded allocation budget. A temporary snapshot must read
+  successfully before atomic replacement; the previous JSON format requires
+  reindexing. Status reports rejection reasons and compact file statistics.
+- No added runtime packages, database engine, dynamic code generation or
+  reflection-based serialization. The storage layer uses standard .NET APIs.
+  Native AOT publishing of the entire tool remains separate validation work.
+
+Regression coverage includes sparse, run, dense and universal sets, random
+unions, malformed payloads, checksum corruption and a synthetic 12,000-method,
+400-shared-file index. This is a storage regression, not a measured GrayMoon
+benchmark.
+
+Design rationale: https://www.elastic.co/blog/frame-of-reference-and-roaring-bitmaps
+and https://clickhouse.com/blog/clickhouse-full-text-search-object-storage.

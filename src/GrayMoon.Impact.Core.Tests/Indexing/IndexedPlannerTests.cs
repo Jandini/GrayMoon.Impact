@@ -5,8 +5,8 @@ namespace GrayMoon.Impact.Core.Tests.Indexing;
 
 public sealed class IndexedPlannerTests
 {
-    private static DependencyIndex Index => new(1, "/repo", "base", "Debug", ["tests/T.csproj"],
-        [new("tests/T.csproj", new() { ["N.T.A"] = 1, ["N.T.B"] = 1 },
+    private static DependencyIndex Index => new(IndexStore.Version, "/repo", "base", "Debug", ["tests/T.csproj"],
+        [RecordedProject.FromNames("tests/T.csproj", new() { ["N.T.A"] = 1, ["N.T.B"] = 1 },
             new() { ["app/Number.cs"] = ["N.T.A"], ["app/js"] = ["N.T.B"] }, [])]);
 
     private static ChangeSet Change(string path, ChangeKind kind = ChangeKind.Modified) =>

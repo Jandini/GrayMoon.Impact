@@ -1,14 +1,53 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace GrayMoon.Impact.Core.Indexing;
 
-public sealed record RecordedProject(string Project, Dictionary<string, int> Tests,
-    Dictionary<string, string[]> Dependencies, string[] Uncertain)
+/// <summary>Project-local method dictionary and compressed file-to-method postings.
+/// No dependency owns a test name; names are resolved only for selected methods.</summary>
+public sealed class RecordedProject
 {
-    public string[] Theories { get; init; } = [];
+    internal RecordedProject(string project, string[] names, int[] counts,
+        Dictionary<string, PostingSet> dependencies, PostingSet uncertain, PostingSet theories)
+    {
+        Project = project;
+        Names = names;
+        Counts = counts;
+        Dependencies = dependencies;
+        Uncertain = uncertain;
+        Theories = theories;
+    }
+
+    public string Project { get; }
+    public int TestCount => Names.Length;
+    public int DependencyCount => Dependencies.Count;
+    public int UncertainCount => Uncertain.Count;
+    public long PostingBytes => Dependencies.Values.Sum(p => (long)p.Data.Length) + Uncertain.Data.Length + Theories.Data.Length;
+    internal string[] Names { get; }
+    internal int[] Counts { get; }
+    internal Dictionary<string, PostingSet> Dependencies { get; }
+    internal PostingSet Uncertain { get; }
+    internal PostingSet Theories { get; }
+
+    internal IEnumerable<PostingSet> Lookup(string path)
+    {
+        if (Dependencies.TryGetValue(path, out var exact)) yield return exact;
+        foreach (var folder in RepoPath.FoldersAbove(path))
+            if (folder.Length != 0 && Dependencies.TryGetValue(folder, out var posting)) yield return posting;
+    }
+
+    // Test/support factory; normal recording builds integer postings directly.
+    internal static RecordedProject FromNames(string project, Dictionary<string, int> tests,
+        Dictionary<string, string[]> dependencies, string[] uncertain, string[]? theories = null)
+    {
+        var names = tests.Keys.Order(StringComparer.Ordinal).ToArray();
+        var ids = names.Select((name, id) => (name, id)).ToDictionary(p => p.name, p => p.id, StringComparer.Ordinal);
+        PostingSet Encode(IEnumerable<string> source) =>
+            PostingSet.Encode(names.Length, source.Select(name => ids[name]).Distinct().Order());
+        return new(project, names, names.Select(name => tests[name]).ToArray(),
+            dependencies.ToDictionary(p => p.Key, p => Encode(p.Value), RepoPath.Comparer),
+            Encode(uncertain), Encode(theories ?? []));
+    }
 }
 
 public sealed record DependencyIndex(int Version, string Root, string Commit, string Configuration,
@@ -16,36 +55,40 @@ public sealed record DependencyIndex(int Version, string Root, string Commit, st
 
 public static class IndexStore
 {
-    public const int Version = 3;
+    public const int Version = 4;
 
     public static string Location(string root, string configuration)
     {
         var identity = Path.GetFullPath(root) + "\n" + configuration;
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "GrayMoon", "Impact", "index", key + ".json");
+            "GrayMoon", "Impact", "index", key + ".gmi");
     }
 
-    public static DependencyIndex? Read(string root, string configuration)
+    public static DependencyIndex? Read(string root, string configuration) => Read(root, configuration, out _);
+
+    public static DependencyIndex? Read(string root, string configuration, out string? reason)
     {
+        var path = Location(root, configuration);
         try
         {
-            var path = Location(root, configuration);
-            if (!File.Exists(path) || new FileInfo(path).Length > 128 * 1024 * 1024) return null;
-            using var stream = File.OpenRead(path);
-            var index = JsonSerializer.Deserialize(stream, IndexJsonContext.Default.DependencyIndex);
-            if (index is null || index.Version != Version || !RepoPath.Comparer.Equals(index.Root, root) ||
-                index.Configuration != configuration || index.Projects is null || index.Recordings is null ||
-                index.Commit is null || index.Commit.Length is not (40 or 64) || !index.Commit.All(char.IsAsciiHexDigit) ||
-                index.Recordings.Any(p => p is null || p.Tests is null || p.Dependencies is null || p.Uncertain is null ||
-                    p.Tests.Count == 0 || p.Tests.Any(t => t.Value <= 0 || !ValidName(t.Key)) ||
-                    p.Dependencies.Any(d => d.Value is null || d.Value.Any(t => !p.Tests.ContainsKey(t))) ||
-                    p.Uncertain.Any(t => !p.Tests.ContainsKey(t)) || p.Theories is null || p.Theories.Any(t => !p.Tests.ContainsKey(t))))
+            if (!File.Exists(path))
+            {
+                reason = File.Exists(Path.ChangeExtension(path, ".json"))
+                    ? "Legacy index format; rebuild the index." : "Index file is missing.";
                 return null;
+            }
+            var index = CompactIndexCodec.Read(path);
+            if (index.Version != Version || !RepoPath.Comparer.Equals(index.Root, root) ||
+                index.Configuration != configuration)
+                throw new InvalidDataException("Index version, checkout root or configuration does not match.");
+            reason = null;
             return index;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+            ArgumentException or FormatException or OverflowException)
         {
+            reason = ex.Message;
             return null;
         }
     }
@@ -60,13 +103,14 @@ public static class IndexStore
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using (var stream = File.Create(temp))
-                JsonSerializer.Serialize(stream, index, IndexJsonContext.Default.DependencyIndex);
+            CompactIndexCodec.Write(temp, index);
+            // Validate the exact serialized bytes before replacing a usable index.
+            var check = CompactIndexCodec.Read(temp);
+            if (check.Commit != index.Commit || check.Root != index.Root || check.Configuration != index.Configuration ||
+                check.Recordings.Length != index.Recordings.Length)
+                throw new InvalidDataException("Index failed read-after-write verification.");
             File.Move(temp, path, overwrite: true);
         }
         finally { File.Delete(temp); }
     }
 }
-
-[JsonSerializable(typeof(DependencyIndex))]
-internal sealed partial class IndexJsonContext : JsonSerializerContext;

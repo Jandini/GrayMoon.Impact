@@ -40,12 +40,12 @@ public sealed class IndexIntegrationTests
             var index = IndexStore.Read(git.Root, "Debug");
             Assert.NotNull(index);
             var project = Assert.Single(index.Recordings);
-            Assert.Equal(["Demo.Tests.Reader"], project.Dependencies["app/data.js"]);
-            Assert.Equal(["Demo.Tests.Dependent"], project.Dependencies["app/Number.cs"]);
-            Assert.Empty(project.Uncertain);
-            Assert.Equal(2, project.Tests["Demo.Tests.Reader"]);
-            Assert.Contains("Demo.Tests.Reader", project.Theories);
-            Assert.Equal(3, project.Dependencies["tests/Tests.cs"].Length);
+            Assert.Equal(["Demo.Tests.Reader"], project.Dependencies["app/data.js"].Ids(project.TestCount).Select(id => project.Names[id]));
+            Assert.Equal(["Demo.Tests.Dependent"], project.Dependencies["app/Number.cs"].Ids(project.TestCount).Select(id => project.Names[id]));
+            Assert.Equal(0, project.UncertainCount);
+            Assert.Equal(2, project.Counts[Array.IndexOf(project.Names, "Demo.Tests.Reader")]);
+            Assert.Contains("Demo.Tests.Reader", project.Theories.Ids(project.TestCount).Select(id => project.Names[id]));
+            Assert.Equal(3, project.Dependencies["tests/Tests.cs"].Count);
 
             git.Write("app/data.js", "two");
             var report = await new ImpactPipeline(gate).ExecuteAsync(

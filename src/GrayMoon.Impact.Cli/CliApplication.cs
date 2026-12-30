@@ -137,13 +137,15 @@ internal sealed class CliApplication(CliEnvironment environment)
         {
             var git = await GitAdapter.OpenAsync(environment.Gate, FullPath(result.GetValue(_options.Path) ?? "."), token).ConfigureAwait(false);
             var config = result.GetValue(_options.Configuration) ?? "Debug";
-            var index = IndexStore.Read(git.Root, config);
-            if (index is null) { environment.Out.WriteLine("No readable index for " + config + ". Run gm-impact index."); return 0; }
+            var index = IndexStore.Read(git.Root, config, out var reason);
+            if (index is null) { environment.Out.WriteLine("No readable index for " + config + ": " + reason + " Run gm-impact index."); return 0; }
             var changes = await git.ReadChangeSetAsync(new ComparisonRequest(), token).ConfigureAwait(false);
             environment.Out.WriteLine($"Baseline: {index.Commit}; configuration: {config}");
-            environment.Out.WriteLine($"Projects: {index.Recordings.Length}/{index.Projects.Length}; test methods: {index.Recordings.Sum(p => p.Tests.Count)}");
+            environment.Out.WriteLine($"Projects: {index.Recordings.Length}/{index.Projects.Length}; test methods: {index.Recordings.Sum(p => p.TestCount)}");
             environment.Out.WriteLine(index.Commit == changes.Comparison.Head ? "Index baseline matches HEAD." : "Index baseline differs from HEAD; use --base with the recorded commit or refresh.");
-            environment.Out.WriteLine(IndexStore.Location(git.Root, config));
+            var path = IndexStore.Location(git.Root, config);
+            environment.Out.WriteLine($"Index size: {new FileInfo(path).Length:N0} bytes; posting payload: {index.Recordings.Sum(p => p.PostingBytes):N0} bytes; uncertain methods: {index.Recordings.Sum(p => p.UncertainCount)}");
+            environment.Out.WriteLine(path);
             return 0;
         }
         catch (OperationCanceledException) { return (int)ImpactExitCode.Cancelled; }

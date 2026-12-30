@@ -61,8 +61,10 @@ public sealed class IndexBuilder(IProcessGate gate)
         var index = new DependencyIndex(IndexStore.Version, git.Root, before.Comparison.Head, configuration,
             projects.Select(p => p.Path).ToArray(), recordings.ToArray());
         IndexStore.Write(index);
+        progress?.Invoke($"Compact index: {new FileInfo(IndexStore.Location(git.Root, configuration)).Length:N0} bytes; " +
+            $"{recordings.Sum(p => p.PostingBytes):N0} posting payload bytes.");
         return new IndexBuildResult(IndexStore.Location(git.Root, configuration), projects.Length,
-            recordings.Count, recordings.Sum(p => p.Tests.Count), warnings);
+            recordings.Count, recordings.Sum(p => p.TestCount), warnings);
     }
 
     private static IReadOnlyList<Project> Closure(Project project, ProjectGraph graph)

@@ -1,3 +1,4 @@
+using System.Collections;
 using GrayMoon.Impact.Core.Analysis;
 using GrayMoon.Impact.Core.Git;
 using GrayMoon.Impact.Core.Processes;
@@ -37,12 +38,7 @@ internal sealed class IndexedPlanner(IProcessGate gate)
             Path.GetExtension(f.Path).ToLowerInvariant() is not (".cs" or ".js" or ".mjs" or ".cjs" or ".css" or ".html" or ".txt" or ".md")))
             return null;
 
-        static bool Matches(string dependency, string path) =>
-            RepoPath.Comparer.Equals(dependency, path) ||
-            (path.Length > dependency.Length && path[dependency.Length] == '/' &&
-                RepoPath.Comparer.Equals(path[..dependency.Length], dependency));
-
-        if (changes.Files.Any(file => !index.Recordings.Any(p => p.Dependencies.Keys.Any(d => Matches(d, file.Path)))))
+        if (changes.Files.Any(file => !index.Recordings.Any(p => p.Lookup(file.Path).Any())))
             return null;
         var projects = index.Projects.Select(path => new Project(path, new HashSet<string>(), [], true, false)).ToArray();
         var planned = new List<Project>();
@@ -51,16 +47,36 @@ internal sealed class IndexedPlanner(IProcessGate gate)
         {
             var recorded = index.Recordings.Single(p => RepoPath.Comparer.Equals(p.Project, project.Path));
             if (changes.Files.Count == 0) continue;
-            var selected = recorded.Dependencies.Where(d => changes.Files.Any(f => Matches(d.Key, f.Path)))
-                .SelectMany(d => d.Value).Concat(recorded.Uncertain).ToHashSet(StringComparer.Ordinal);
-            if (selected.Count == 0) continue;
+            // Union compressed integer postings in one bitset, resolving names
+            // only for selected methods. Lookups visit exact and ancestor paths.
+            var selected = new BitArray(recorded.TestCount);
+            recorded.Uncertain.UnionInto(selected);
+            foreach (var file in changes.Files)
+                foreach (var posting in recorded.Lookup(file.Path))
+                    posting.UnionInto(selected);
+            var selectedCount = 0;
+            foreach (bool value in selected)
+                if (value) selectedCount++;
+            if (selectedCount == 0) continue;
             planned.Add(project);
-            if (selected.Count == recorded.Tests.Count) continue;
-            var methods = selected.Order(StringComparer.Ordinal).ToDictionary(name => name, name => recorded.Tests[name], StringComparer.Ordinal);
-            // VSTest contains filters are conservative for parameterized cases.
-            var filter = string.Join('|', methods.Keys.Select(name => "FullyQualifiedName" + (methods[name] > 1 || recorded.Theories.Contains(name, StringComparer.Ordinal) ? "~" : "=") + name));
+            if (selectedCount == recorded.TestCount) continue;
+            var theory = new BitArray(recorded.TestCount);
+            recorded.Theories.UnionInto(theory);
+            var methods = new Dictionary<string, int>(Math.Min(selectedCount, 256), StringComparer.Ordinal);
+            var filtersText = new System.Text.StringBuilder();
+            for (var id = 0; id < recorded.TestCount; id++)
+            {
+                if (!selected[id]) continue;
+                var name = recorded.Names[id];
+                var count = recorded.Counts[id];
+                if (filtersText.Length != 0) filtersText.Append('|');
+                filtersText.Append("FullyQualifiedName").Append(count > 1 || theory[id] ? '~' : '=').Append(name);
+                if (filtersText.Length > 15000) break;
+                methods.Add(name, count);
+            }
+            var filter = filtersText.ToString();
             if (filter.Length > 15000) continue;
-            filters.Add(project.Path, new MethodSelection(filter, methods, recorded.Tests.Count) { RequiresBuild = true });
+            filters.Add(project.Path, new MethodSelection(filter, methods, recorded.TestCount) { RequiresBuild = true });
         }
         var paths = planned.Select(p => p.Path).ToArray();
         var files = changes.Files.Select(file => new FileDecision(file, paths.Length > 0 ? FileEffect.Tests : FileEffect.NoTests,

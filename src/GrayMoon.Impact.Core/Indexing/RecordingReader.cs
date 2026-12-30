@@ -57,37 +57,53 @@ internal static class RecordingReader
             hits.Values.SelectMany(x => x).Any(id => id < 0 || id >= sites.Count))
             throw new InvalidDataException("Unknown scope or probe identity.");
 
-        // Union every case (including separately discovered parameter rows) into
-        // its canonical method. Shared fixture and initialization hits apply to all.
-        var methodHits = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
-        var methodPaths = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        var methodUncertain = identity.Uncertain;
-        foreach (var (scope, method) in identity.ScopeMethods)
+        // Assign method IDs once, and append them in order to adaptive postings.
+        // Shared fixture and initialization dependencies are never expanded into
+        // every method's dependency set. Process one method's cases at a time.
+        var names = actual.Keys.Order(StringComparer.Ordinal).ToArray();
+        var counts = names.Select(name => actual[name]).ToArray();
+        var scopes = identity.ScopeMethods.ToLookup(p => p.Value, p => p.Key, StringComparer.Ordinal);
+        var sharedIds = hits.GetValueOrDefault("*") ?? [];
+        var sharedPaths = sharedIds.SelectMany(id => sites[id].Sources)
+            .Concat(paths.GetValueOrDefault("*") ?? []).ToHashSet(RepoPath.Comparer);
+        var sharedUnknown = uncertain.Contains("*") || sharedIds.Any(id => sites[id].Sources.Length == 0);
+        var builders = new Dictionary<string, PostingBuilder>(RepoPath.Comparer);
+        var unknown = new PostingBuilder(names.Length);
+        var theories = new PostingBuilder(names.Length);
+        for (var id = 0; id < names.Length; id++)
         {
-            if (!methodHits.TryGetValue(method, out var methodIds)) methodHits[method] = methodIds = [];
-            methodIds.UnionWith(hits.GetValueOrDefault(scope) ?? []);
-            if (!methodPaths.TryGetValue(method, out var files)) methodPaths[method] = files = new(RepoPath.Comparer);
-            files.UnionWith(paths.GetValueOrDefault(scope) ?? []);
-            if (uncertain.Contains(scope)) methodUncertain.Add(method);
-        }
-        var inverted = new Dictionary<string, HashSet<string>>(RepoPath.Comparer);
-        foreach (var name in actual.Keys)
-        {
-            var ids = methodHits.GetValueOrDefault(name) ?? [];
-            var shared = hits.GetValueOrDefault("*") ?? [];
-            var dependencies = ids.Concat(shared).SelectMany(id => sites[id].Sources)
-                .Concat(methodPaths.GetValueOrDefault(name) ?? [])
-                .Concat(paths.GetValueOrDefault("*") ?? []);
-            foreach (var dependency in dependencies)
+            var name = names[id];
+            var isUnknown = identity.Uncertain.Contains(name);
+            if (identity.Theories.Contains(name)) theories.Add(id);
+            void Add(string dependency)
             {
-                if (!inverted.TryGetValue(dependency, out var consumers)) inverted[dependency] = consumers = new(StringComparer.Ordinal);
-                consumers.Add(name);
+                if (sharedPaths.Contains(dependency)) return;
+                if (!builders.TryGetValue(dependency, out var builder))
+                    builders[dependency] = builder = new PostingBuilder(names.Length);
+                builder.Add(id);
             }
-            if (ids.Concat(shared).Any(id => sites[id].Sources.Length == 0)) methodUncertain.Add(name);
+            foreach (var scope in scopes[name])
+            {
+                if (uncertain.Contains(scope)) isUnknown = true;
+                if (hits.TryGetValue(scope, out var methodIds))
+                    foreach (var methodId in methodIds)
+                    {
+                        var sources = sites[methodId].Sources;
+                        if (sources.Length == 0) isUnknown = true;
+                        foreach (var source in sources) Add(source);
+                    }
+                if (paths.TryGetValue(scope, out var methodPaths))
+                    foreach (var source in methodPaths) Add(source);
+            }
+            if (!sharedUnknown && isUnknown) unknown.Add(id);
         }
-        return new RecordedProject(project, actual,
-            inverted.ToDictionary(pair => pair.Key, pair => pair.Value.Order(StringComparer.Ordinal).ToArray(), RepoPath.Comparer),
-            uncertain.Contains("*") ? actual.Keys.ToArray() : methodUncertain.ToArray())
-            { Theories = identity.Theories.ToArray() };
+        var postings = new Dictionary<string, PostingSet>(builders.Count + sharedPaths.Count, RepoPath.Comparer);
+        foreach (var (dependency, builder) in builders)
+            postings.Add(dependency, builder.Finish());
+        var all = PostingSet.Every(names.Length);
+        foreach (var dependency in sharedPaths)
+            postings.Add(dependency, all);
+        return new RecordedProject(project, names, counts, postings,
+            sharedUnknown ? all : unknown.Finish(), theories.Finish());
     }
 }
