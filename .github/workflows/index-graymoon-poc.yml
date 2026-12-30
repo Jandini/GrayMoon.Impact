@@ -41,6 +41,7 @@ jobs:
           cd "$RUNNER_TEMP/GrayMoon"
           set +e
           export GRAYMOON_IMPACT_DIAGNOSTICS="$RUNNER_TEMP/index-evidence"
+          export GRAYMOON_IMPACT_TRACE_PATH=src/GrayMoon.App/Services/Queries/WorkspaceRepositoryLinkListQueryService.cs
           start=$SECONDS
           "$RUNNER_TEMP/impact/gm-impact" index 2>&1 | tee "$RUNNER_TEMP/graymoon-index.log"
           code=${PIPESTATUS[0]}
@@ -79,6 +80,26 @@ jobs:
                   print(category, "reasons/scopes:", len(candidates))
                   for r in candidates[:8]:
                       print(r["methods"], r["scopeKind"], r["scope"], r["caller"], r["operation"], r["source"])
+          PY
+      - name: Report dependency attribution for workspace query class
+        if: always()
+        shell: bash
+        run: |
+          python3 - "$RUNNER_TEMP/index-evidence" <<'PY'
+          import csv, sys
+          from pathlib import Path
+          for p in sorted(Path(sys.argv[1]).rglob("dependency.tsv")):
+              print("DEPENDENCY PROVENANCE:", p.parent.name)
+              with p.open() as f:
+                  rows = list(csv.DictReader(f, delimiter="\t"))
+              for r in rows:
+                  if r["category"] == "summary":
+                      print("OBSERVED TOTAL:", r["methods"], r["detail"])
+              for mapping in ("direct", "type", "module", "exact", "directory"):
+                  selected = [r for r in rows if r["mapping"] == mapping]
+                  print("MAPPING:", mapping, "reasons:", len(selected))
+                  for r in sorted(selected, key=lambda r: -int(r["methods"]))[:12]:
+                      print(r["methods"], r["scope"], r["detail"], r["sample"])
           PY
       - name: Probe real JavaScript and C# selection
         shell: bash

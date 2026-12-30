@@ -23,6 +23,7 @@ public sealed class IndexIntegrationTests
             public static class Collection
             {
                 public static System.Collections.Generic.IReadOnlyList<int> Create() => [1, 2, 3];
+                public static string Anonymous() => new { Value = 42 }.ToString();
                 public static int Get()
                 {
                     Buffer buffer = default;
@@ -54,7 +55,7 @@ public sealed class IndexIntegrationTests
                     _ = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Linux);
                     _ = System.Reflection.Emit.OpCodes.Nop.Value;
                 }
-                [Xunit.Fact] public void Independent() { Xunit.Assert.Equal(1, Collection.Get()); Xunit.Assert.Equal(3, Collection.Create().Count); }
+                [Xunit.Fact] public void Independent() { Xunit.Assert.Equal(1, Collection.Get()); Xunit.Assert.Equal(3, Collection.Create().Count); Xunit.Assert.Contains("42", Collection.Anonymous()); }
             }
             """);
         git.Commit();

@@ -15,6 +15,11 @@ internal static class CompilerInfrastructure
         if (!type.CustomAttributes.Any(a => a.AttributeType.FullName ==
                 "System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
             return false;
+        // Anonymous object layout is emitted at its construction site. The
+        // synthesized container has no independent editable source; user
+        // expressions and any invoked user methods are still probed.
+        if (type.IsSealed && type.Name.StartsWith("<>f__AnonymousType", StringComparison.Ordinal))
+            return true;
         if (type.Name is "<>z__ReadOnlyArray`1" or "<>z__ReadOnlyList`1" or "<>z__ReadOnlySingleElementList`1")
             return true;
         return type.Name == "<PrivateImplementationDetails>" &&

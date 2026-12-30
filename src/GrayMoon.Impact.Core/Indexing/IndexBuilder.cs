@@ -158,9 +158,12 @@ public sealed class IndexBuilder(IProcessGate gate)
             {
                 if (!run.Succeeded) throw new InvalidDataException("Instrumented tests failed: " + DotnetCommand.LastLines(run, 40));
                 RecordedProject recorded;
-                using (var provenance = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_DIAGNOSTICS"))
-                    ? null : new StreamWriter(Path.Combine(staging, "uncertainty.tsv")))
-                    recorded = RecordingReader.Read(project.Path, record, Path.Combine(staging, "impact-record.trx"), root, weaver.Sites, provenance);
+                var diagnostics = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_DIAGNOSTICS"));
+                var tracePath = Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_TRACE_PATH");
+                using (var provenance = diagnostics ? new StreamWriter(Path.Combine(staging, "uncertainty.tsv")) : null)
+                using (var trace = diagnostics && !string.IsNullOrWhiteSpace(tracePath)
+                    ? new StreamWriter(Path.Combine(staging, "dependency.tsv")) : null)
+                    recorded = RecordingReader.Read(project.Path, record, Path.Combine(staging, "impact-record.trx"), root, weaver.Sites, provenance, trace, tracePath);
                 // Keep a concise success report for diagnosing precision regressions.
                 SaveDiagnostics(staging, project.Path, weaver.Sites,
                     $"Methods: {recorded.TestCount}; managed uncertain: {recorded.UncertainCount}; resource uncertain: {recorded.ResourceUncertainCount}", success: true);
@@ -191,7 +194,7 @@ public sealed class IndexBuilder(IProcessGate gate)
         {
             var folder = Path.Combine(Path.GetFullPath(destination), Path.GetFileNameWithoutExtension(project) + "-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
-            foreach (var name in success ? new[] { "impact-record.trx", "uncertainty.tsv" } : new[] { "impact-record.txt", "impact-record.trx", "uncertainty.tsv" })
+            foreach (var name in success ? new[] { "impact-record.trx", "uncertainty.tsv", "dependency.tsv" } : new[] { "impact-record.txt", "impact-record.trx", "uncertainty.tsv", "dependency.tsv" })
                 if (File.Exists(Path.Combine(staging, name)))
                     File.Copy(Path.Combine(staging, name), Path.Combine(folder, name));
             File.WriteAllText(Path.Combine(folder, "summary.txt"), error);

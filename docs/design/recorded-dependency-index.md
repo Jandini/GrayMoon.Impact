@@ -307,3 +307,31 @@ control rather than exaggerating Impact's savings. Wall time is measured by
 records actual test rows, Branch Activity/script rows, wall-clock reduction and
 speedup, project durations, and both exit codes. Full recording cost is tracked
 separately from each edit/run; differential recording is not yet implemented.
+
+## V8 observed-dependency refinement
+
+The successful v7 real benchmark (GrayMoon baseline
+1df4e7040607a3b549c897ffc1d4762d111c7ce5) reduced workspace-query execution
+from 527.70 s to 133.86 s (74.63% reduction; 3.942x), with 4,475 of 15,610
+test rows and zero Branch Activity ScriptTests rows. All selected tests
+passed; the full warm control passed with 52 skips. The initial recording
+was about 16m46s and is separate from iterative execution. Incremental
+recording is still not implemented.
+
+The dominant remaining issue is the observed 2,802 App methods for the query
+class, versus only 30 uncertainty-only additions. V7 provenance shows
+113,690 module-fallback entries in App. V8 recognizes sealed CompilerGenerated
+Roslyn anonymous containers without independent source ownership. The
+originating user code and actual user callbacks remain instrumented; unknown
+helpers remain conservative. Managed span reinterpretation (MemoryMarshal
+AsBytes/Cast) is not opaque execution.
+
+Optional GRAYMOON_IMPACT_TRACE_PATH, together with the existing diagnostics
+directory, writes dependency.tsv: per-target direct/type/module probe causes,
+exact file reads and directory-prefix observations, distinct consumer
+counts, shared/local scope and sample test. Counts overlap; the summary
+counts distinct methods. This is diagnostics-only, not a larger index.
+The benchmark traces the actual workspace query source and repeats the
+same-run indexed/full timing comparison. The next priority depends on
+those measurements, not on arbitrary test exclusions. V8 requires rebuilding
+older recordings.

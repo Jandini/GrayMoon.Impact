@@ -6,7 +6,8 @@ namespace GrayMoon.Impact.Core.Indexing;
 internal static class RecordingReader
 {
     internal static RecordedProject Read(string project, string path, string trx, string root,
-        IReadOnlyList<RecordingWeaver.Site> sites, TextWriter? provenance = null)
+        IReadOnlyList<RecordingWeaver.Site> sites, TextWriter? provenance = null,
+        TextWriter? dependencyTrace = null, string? tracePath = null)
     {
         if (!File.Exists(path)) throw new InvalidDataException("Collector did not produce a complete recording.");
         using var reader = new StreamReader(path);
@@ -99,6 +100,8 @@ internal static class RecordingReader
         var sharedResourceUnknown = shared.ResourceUnknown;
         var trace = provenance is null ? null : new UncertaintyProvenance(provenance, sites, managedReasons,
             resourceReasons, hits, sharedScopes, names.Length);
+        var dependencyReasons = dependencyTrace is not null && !string.IsNullOrWhiteSpace(tracePath)
+            ? new DependencyProvenance(dependencyTrace, tracePath, sites, hits, paths, sharedScopes, names.Length) : null;
         var builders = new Dictionary<string, PostingBuilder>(RepoPath.Comparer);
         var unknown = new PostingBuilder(names.Length);
         var theories = new PostingBuilder(names.Length);
@@ -118,6 +121,7 @@ internal static class RecordingReader
             var owned = evidence.Reachable(scopes[name], declaredGroups[name].SelectMany(x => x));
             owned.ExceptWith(sharedScopes);
             trace?.Observe(name, owned, identity.Uncertain.Contains(name));
+            dependencyReasons?.Observe(name, owned);
             var local = evidence.Collect(owned);
             isUnknown |= local.Unknown;
             foreach (var dependency in local.Paths) Add(dependency);
@@ -125,6 +129,7 @@ internal static class RecordingReader
             if (!sharedUnknown && isUnknown) unknown.Add(id);
         }
         trace?.Write();
+        dependencyReasons?.Write();
         var postings = new Dictionary<string, PostingSet>(builders.Count + sharedPaths.Count, RepoPath.Comparer);
         foreach (var (dependency, builder) in builders)
             postings.Add(dependency, builder.Finish());
