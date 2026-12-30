@@ -56,9 +56,10 @@ public static class Probe
             var key = _active ?? _lastCase ?? Shared;
             _shared = false;
             Context.Value = key;
-            if (!Entries.TryGetValue(key, out var entries)) Entries[key] = new();
+            if (!Entries.TryGetValue(key, out var entries))
+                Entries[key] = entries = new Dictionary<int, int>();
             entries[id] = entries.GetValueOrDefault(id) + 1;
-            if (!Methods.TryGetValue(key, out var set)) Methods[key] = [];
+            if (!Methods.TryGetValue(key, out var set)) Methods[key] = set = [];
             set.Add(id);
         }
     }
