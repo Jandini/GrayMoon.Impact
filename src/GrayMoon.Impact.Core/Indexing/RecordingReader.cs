@@ -10,12 +10,14 @@ internal static class RecordingReader
     {
         if (!File.Exists(path)) throw new InvalidDataException("Collector did not produce a complete recording.");
         using var reader = new StreamReader(path);
-        if (reader.ReadLine() != "impact-recording-2") throw new InvalidDataException("Invalid or overlapping test lifecycle.");
+        if (reader.ReadLine() != "impact-recording-3") throw new InvalidDataException("Invalid or overlapping test lifecycle.");
         var cases = new Dictionary<string, RecordedCase>(StringComparer.Ordinal);
         var entries = new Dictionary<string, Dictionary<int, int>>(StringComparer.Ordinal);
         var hits = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
         var paths = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var uncertain = new HashSet<string>(StringComparer.Ordinal);
+        var resourceUncertain = new HashSet<string>(StringComparer.Ordinal);
+        var groupUses = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         static string Decode(string value) => Encoding.UTF8.GetString(Convert.FromBase64String(value));
         string? line;
         while ((line = reader.ReadLine()) is not null && line != "end")
@@ -43,6 +45,13 @@ internal static class RecordingReader
                         files.Add(relative.TrimEnd('/'));
                     break;
                 case "U" when fields.Length == 2: uncertain.Add(test); break;
+                case "R" when fields.Length == 2: resourceUncertain.Add(test); break;
+                case "G" when fields.Length == 3:
+                    if (!groupUses.TryGetValue(test, out var used)) groupUses[test] = used = new(StringComparer.Ordinal);
+                    var group = Decode(fields[2]);
+                    if (!group.StartsWith('@')) throw new InvalidDataException("Invalid group identity.");
+                    used.Add(group);
+                    break;
                 default: throw new InvalidDataException("Malformed recording entry.");
             }
         }
@@ -53,23 +62,34 @@ internal static class RecordingReader
             throw new InvalidDataException("Recording requires a complete, passing test run with known identities.");
         var identity = TestIdentityReconciler.Reconcile(cases, entries, result.Tests, sites);
         var actual = identity.Methods;
-        if (hits.Keys.Concat(paths.Keys).Concat(uncertain).Any(key => key != "*" && !identity.ScopeMethods.ContainsKey(key)) ||
+        var observedScopes = hits.Keys.Concat(paths.Keys).Concat(uncertain).Concat(resourceUncertain)
+            .Concat(groupUses.Keys).Concat(groupUses.Values.SelectMany(x => x)).ToHashSet(StringComparer.Ordinal);
+        if (observedScopes.Any(key => key != "*" && !key.StartsWith('@') && !identity.ScopeMethods.ContainsKey(key)) ||
             hits.Values.SelectMany(x => x).Any(id => id < 0 || id >= sites.Count))
             throw new InvalidDataException("Unknown scope or probe identity.");
 
-        // Assign method IDs once, and append them in order to adaptive postings.
-        // Shared fixture and initialization dependencies are never expanded into
-        // every method's dependency set. Process one method's cases at a time.
+        var recordedGroups = observedScopes.Where(key => key.StartsWith('@')).ToHashSet(StringComparer.Ordinal);
+        var evidence = new ScopedRecordingEvidence(hits, paths, uncertain, resourceUncertain, groupUses, sites, recordedGroups);
+        var declaredGroups = sites.Where(site => site.Test is not null)
+            .ToLookup(site => site.Test!, site => site.Groups ?? [], StringComparer.Ordinal);
         var names = actual.Keys.Order(StringComparer.Ordinal).ToArray();
         var counts = names.Select(name => actual[name]).ToArray();
         var scopes = identity.ScopeMethods.ToLookup(p => p.Value, p => p.Key, StringComparer.Ordinal);
-        var sharedIds = hits.GetValueOrDefault("*") ?? [];
-        var sharedPaths = sharedIds.SelectMany(id => sites[id].Sources)
-            .Concat(paths.GetValueOrDefault("*") ?? []).ToHashSet(RepoPath.Comparer);
-        var sharedUnknown = uncertain.Contains("*") || sharedIds.Any(id => sites[id].Sources.Length == 0);
+        // Determine ownership before inverting. Unclaimed setup and truly
+        // shared work retain conservative project-wide evidence.
+        var claimed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var name in names)
+            claimed.UnionWith(evidence.Reachable(scopes[name], declaredGroups[name].SelectMany(x => x)));
+        var sharedScopes = evidence.Reachable(["*"], recordedGroups.Where(group => !claimed.Contains(group)));
+        sharedScopes.Add("*");
+        var shared = evidence.Collect(sharedScopes);
+        var sharedPaths = shared.Paths;
+        var sharedUnknown = shared.Unknown;
+        var sharedResourceUnknown = shared.ResourceUnknown;
         var builders = new Dictionary<string, PostingBuilder>(RepoPath.Comparer);
         var unknown = new PostingBuilder(names.Length);
         var theories = new PostingBuilder(names.Length);
+        var resourceUnknown = new PostingBuilder(names.Length);
         for (var id = 0; id < names.Length; id++)
         {
             var name = names[id];
@@ -82,19 +102,12 @@ internal static class RecordingReader
                     builders[dependency] = builder = new PostingBuilder(names.Length);
                 builder.Add(id);
             }
-            foreach (var scope in scopes[name])
-            {
-                if (uncertain.Contains(scope)) isUnknown = true;
-                if (hits.TryGetValue(scope, out var methodIds))
-                    foreach (var methodId in methodIds)
-                    {
-                        var sources = sites[methodId].Sources;
-                        if (sources.Length == 0) isUnknown = true;
-                        foreach (var source in sources) Add(source);
-                    }
-                if (paths.TryGetValue(scope, out var methodPaths))
-                    foreach (var source in methodPaths) Add(source);
-            }
+            var owned = evidence.Reachable(scopes[name], declaredGroups[name].SelectMany(x => x));
+            owned.ExceptWith(sharedScopes);
+            var local = evidence.Collect(owned);
+            isUnknown |= local.Unknown;
+            foreach (var dependency in local.Paths) Add(dependency);
+            if (!sharedResourceUnknown && local.ResourceUnknown) resourceUnknown.Add(id);
             if (!sharedUnknown && isUnknown) unknown.Add(id);
         }
         var postings = new Dictionary<string, PostingSet>(builders.Count + sharedPaths.Count, RepoPath.Comparer);
@@ -104,6 +117,8 @@ internal static class RecordingReader
         foreach (var dependency in sharedPaths)
             postings.Add(dependency, all);
         return new RecordedProject(project, names, counts, postings,
-            sharedUnknown ? all : unknown.Finish(), theories.Finish());
+            sharedUnknown ? all : unknown.Finish(), theories.Finish(),
+            sharedResourceUnknown ? all : resourceUnknown.Finish(),
+            sites.SelectMany(site => site.Sources).Distinct(RepoPath.Comparer).Order(RepoPath.Comparer).ToArray());
     }
 }

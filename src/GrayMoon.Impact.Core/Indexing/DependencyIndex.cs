@@ -8,7 +8,8 @@ namespace GrayMoon.Impact.Core.Indexing;
 public sealed class RecordedProject
 {
     internal RecordedProject(string project, string[] names, int[] counts,
-        Dictionary<string, PostingSet> dependencies, PostingSet uncertain, PostingSet theories)
+        Dictionary<string, PostingSet> dependencies, PostingSet uncertain, PostingSet theories,
+        PostingSet? resourceUncertain = null, string[]? sources = null)
     {
         Project = project;
         Names = names;
@@ -16,18 +17,23 @@ public sealed class RecordedProject
         Dependencies = dependencies;
         Uncertain = uncertain;
         Theories = theories;
+        ResourceUncertain = resourceUncertain ?? PostingSet.Encode(names.Length, []);
+        Sources = (sources ?? dependencies.Keys.ToArray()).ToHashSet(RepoPath.Comparer);
     }
 
     public string Project { get; }
     public int TestCount => Names.Length;
     public int DependencyCount => Dependencies.Count;
     public int UncertainCount => Uncertain.Count;
-    public long PostingBytes => Dependencies.Values.Sum(p => (long)p.Data.Length) + Uncertain.Data.Length + Theories.Data.Length;
+    public int ResourceUncertainCount => ResourceUncertain.Count;
+    public long PostingBytes => Dependencies.Values.Sum(p => (long)p.Data.Length) + Uncertain.Data.Length + Theories.Data.Length + ResourceUncertain.Data.Length;
     internal string[] Names { get; }
     internal int[] Counts { get; }
     internal Dictionary<string, PostingSet> Dependencies { get; }
     internal PostingSet Uncertain { get; }
     internal PostingSet Theories { get; }
+    internal PostingSet ResourceUncertain { get; }
+    internal HashSet<string> Sources { get; }
 
     internal IEnumerable<PostingSet> Lookup(string path)
     {
@@ -55,7 +61,7 @@ public sealed record DependencyIndex(int Version, string Root, string Commit, st
 
 public static class IndexStore
 {
-    public const int Version = 4;
+    public const int Version = 5;
 
     public static string Location(string root, string configuration)
     {

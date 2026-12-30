@@ -10,11 +10,13 @@ public static class Probe
     private static readonly Dictionary<string, Dictionary<int, int>> Entries = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, int> Counts = new(StringComparer.Ordinal);
     private static readonly HashSet<string> Unknown = new(StringComparer.Ordinal);
+    private static readonly HashSet<string> ResourceUnknown = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, HashSet<string>> Groups = new(StringComparer.Ordinal);
+    private static readonly AsyncLocal<string?> Group = new();
     private static readonly AsyncLocal<string?> Context = new();
     private static string? _active;
     private static Guid _activeId;
     private static string? _lastCase;
-    private static bool _shared;
     private static bool _invalid;
     private static bool _ended;
     private const string Shared = "*";
@@ -32,18 +34,26 @@ public static class Probe
         }
     }
 
-    // Fixture work (including its transitive calls) is project-wide evidence.
-    // Remain shared until a known test entry or the next case starts.
-    public static void SharedHit(int id)
+    // Shared setup is lexical, not a sticky flag. AsyncLocal flows into async
+    // continuations; a finally in the woven method restores the caller's scope.
+    public static string? EnterGroup(string group)
     {
         lock (Gate)
         {
-            if (_ended) return;
-            _shared = true;
-            if (!Methods.TryGetValue(Shared, out var set)) Methods[Shared] = set = [];
-            set.Add(id);
+            var previous = Group.Value;
+            if (_ended) return previous;
+            var owner = Scope();
+            if (owner != Shared && owner != group)
+            {
+                if (!Groups.TryGetValue(owner, out var used)) Groups[owner] = used = new(StringComparer.Ordinal);
+                used.Add(group);
+            }
+            Group.Value = group;
+            return previous;
         }
     }
+
+    public static void ExitGroup(string? previous) => Group.Value = previous;
 
     public static void TestHit(int id)
     {
@@ -54,7 +64,6 @@ public static class Probe
             // with multiple result rows. Preserve the last case as a candidate
             // when the next woven test entry occurs outside that pair.
             var key = _active ?? _lastCase ?? Shared;
-            _shared = false;
             Context.Value = key;
             if (!Entries.TryGetValue(key, out var entries))
                 Entries[key] = entries = new Dictionary<int, int>();
@@ -79,7 +88,7 @@ public static class Probe
             }
             catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
             {
-                Unknown.Add(key);
+                ResourceUnknown.Add(key);
             }
         }
     }
@@ -90,13 +99,19 @@ public static class Probe
             if (!_ended) Unknown.Add(Scope());
     }
 
-    // Context on a worker thread is not necessarily inherited from VSTest's callback.
-    // An observed old context is shared; a missing context uses the serial active case.
+    public static void ResourceUncertain()
+    {
+        lock (Gate)
+            if (!_ended) ResourceUnknown.Add(Scope());
+    }
+
+    // A stale context that overlaps a different active case is still shared.
+    // A continuation after the case ends retains its originating case.
     private static string Scope()
     {
-        if (_shared) return Shared;
+        if (Group.Value is { } group) return group;
         if (Context.Value is { } previous)
-            return previous == _active || _active is null && previous == _lastCase ? previous : Shared;
+            return _active is null || previous == _active ? previous : Shared;
         return _active ?? Shared;
     }
 
@@ -108,7 +123,6 @@ public static class Probe
             var key = id.ToString("D");
             if (Names.TryGetValue(key, out var existing) && existing != name) _invalid = true;
             Names[key] = name;
-            _shared = false;
             _active = key;
             _lastCase = key;
             _activeId = id;
@@ -123,7 +137,6 @@ public static class Probe
         {
             if (_active is null || _activeId != id) _invalid = true;
             _active = null;
-            _shared = true;
             Context.Value = null;
         }
     }
@@ -138,7 +151,7 @@ public static class Probe
             // Base64 encodes names and paths without delimiter ambiguity.
             static string Encode(string s) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(s));
             using var writer = new StreamWriter(path + ".tmp");
-            writer.WriteLine(_invalid ? "invalid" : "impact-recording-2");
+            writer.WriteLine(_invalid ? "invalid" : "impact-recording-3");
             foreach (var (key, count) in Counts)
                 writer.WriteLine($"T\t{Encode(key)}\t{count}\t{Encode(Names[key])}");
             foreach (var (key, entries) in Entries)
@@ -148,6 +161,9 @@ public static class Probe
             foreach (var (name, files) in Files)
                 foreach (var file in files) writer.WriteLine($"F\t{Encode(name)}\t{Encode(file)}");
             foreach (var name in Unknown) writer.WriteLine($"U\t{Encode(name)}");
+            foreach (var name in ResourceUnknown) writer.WriteLine($"R\t{Encode(name)}");
+            foreach (var (owner, groups) in Groups)
+                foreach (var group in groups) writer.WriteLine($"G\t{Encode(owner)}\t{Encode(group)}");
             writer.WriteLine("end");
             writer.Close();
             File.Move(path + ".tmp", path, overwrite: true);

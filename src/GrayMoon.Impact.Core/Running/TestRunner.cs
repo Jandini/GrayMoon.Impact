@@ -35,6 +35,7 @@ public sealed partial class TestRunner(IProcessGate gate)
 
             var result = await gate.RunAsync(DotnetCommand.Create(root, timeout, arguments), cancellationToken).ConfigureAwait(false);
             var run = Evaluate(project, result, results.FullName, timeout, clock.Elapsed);
+            PreserveResults(project, results.FullName);
             return selection is null ? run : VerifySelection(run, selection);
         }
         finally
@@ -119,6 +120,25 @@ public sealed partial class TestRunner(IProcessGate gate)
         [.. output.Split('\n').Select(line => line.Trim()).Where(line => BuildError().IsMatch(line)).Distinct().Take(MaxMessageLines)];
 
     private static string FirstLines(string text) => string.Join('\n', text.Split('\n').Select(line => line.TrimEnd()).Take(3));
+
+    // Opt-in diagnostic artifacts, outside the checkout. Preserve actual TRX
+    // rows rather than treating the requested filter as executed evidence.
+    private static void PreserveResults(Project project, string folder)
+    {
+        var destination = Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_EXECUTION_EVIDENCE");
+        if (string.IsNullOrWhiteSpace(destination)) return;
+        try
+        {
+            var target = Path.Combine(Path.GetFullPath(destination), Path.GetFileNameWithoutExtension(project.Path) + "-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(target);
+            foreach (var path in Directory.GetFiles(folder, "*.trx", SearchOption.AllDirectories))
+                File.Copy(path, Path.Combine(target, Path.GetFileName(path)), overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            // A diagnostic failure cannot mask a test result.
+        }
+    }
 
     private static void Delete(DirectoryInfo folder)
     {

@@ -9,7 +9,7 @@ permissions:
 jobs:
   record:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       DOTNET_NOLOGO: 1
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
@@ -86,6 +86,60 @@ jobs:
           probe activity-layout src/GrayMoon.App/wwwroot/js/activity/activity-layout.js
           probe worker-csharp src/GrayMoon.Worker.Tests/LinkedFilesStayUntouchedTests.cs
           test -z "$(git status --porcelain)"
+      - name: Execute Impact after real workspace repository class change
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/GrayMoon"
+          path=src/GrayMoon.App/Services/Queries/WorkspaceRepositoryLinkListQueryService.cs
+          git ls-files --error-unmatch "$path"
+          trap 'git restore --worktree -- "$path"' EXIT
+          python3 - "$path" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          original = p.read_bytes()
+          before = b"Math.Max(1, request.PageSize) + 1"
+          after = b"1 + Math.Max(1, request.PageSize)"
+          assert original.count(before) == 1, "Benchmark method has changed upstream"
+          p.write_bytes(original.replace(before, after, 1))
+          PY
+          git diff -- "$path" | tee "$RUNNER_TEMP/selection/workspace-repositories.diff"
+          export GRAYMOON_IMPACT_EXECUTION_EVIDENCE="$RUNNER_TEMP/selection/workspace-executed"
+          /usr/bin/time -v -o "$RUNNER_TEMP/selection/workspace-run.resources.txt" \
+            "$RUNNER_TEMP/impact/gm-impact" run --indexed --format json --no-color \
+            > "$RUNNER_TEMP/selection/workspace-run.json"
+          jq -e 'any(.diagnostics[]; .code == "experimental-recorded-index")' "$RUNNER_TEMP/selection/workspace-run.json"
+          jq '{outcome,level,projects,methodSelections:[.methodSelections[]|{project,discoveredMethods,selectedMethods:(.methods|length)}],execution,timingsMs}' \
+            "$RUNNER_TEMP/selection/workspace-run.json" | tee "$RUNNER_TEMP/selection/workspace-run.summary.json"
+          python3 - "$RUNNER_TEMP/selection" <<'PY'
+          import json, sys
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          root=Path(sys.argv[1])
+          report=json.loads((root/"workspace-run.json").read_text())
+          records=[]
+          for file in sorted((root/"workspace-executed").rglob("*.trx")):
+              doc=ET.parse(file).getroot()
+              ns={"t":"http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
+              definitions={}
+              for test in doc.findall(".//t:TestDefinitions/t:UnitTest",ns):
+                  method=test.find("t:TestMethod",ns)
+                  if method is not None:
+                      definitions[test.get("id")]=method.get("className","")+"."+method.get("name","")
+              for row in doc.findall(".//t:Results/t:UnitTestResult",ns):
+                  records.append({"project":file.parent.name.rsplit("-",1)[0],
+                      "method":definitions.get(row.get("testId"),"").split("(",1)[0],
+                      "name":row.get("testName"),"outcome":row.get("outcome")})
+          assert records, "No actual execution evidence"
+          (root/"workspace-executed-tests.json").write_text(json.dumps(records,indent=2))
+          print("Actual test rows:",len(records))
+          print("Distinct executed methods:",len({(r["project"],r["method"]) for r in records}))
+          print("Selected methods:",sum(len(s["methods"]) for s in report["methodSelections"]))
+          PY
+          git restore --worktree -- "$path"
+          test -z "$(git status --porcelain)"
+          trap - EXIT
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v7

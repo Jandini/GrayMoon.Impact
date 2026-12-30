@@ -120,3 +120,22 @@ The gated GrayMoon run also exports the compact snapshot, per-project index
 statistics, status resource measurements and temporary JavaScript/Worker
 selection reports when complete. Probe edits are restored in the runner clone;
 no GrayMoon repository changes are pushed.
+
+## Scoped evidence and v5
+
+Static initialization, fixture methods and custom xUnit attribute constructors
+enter lexical AsyncLocal groups. An outer IL finally restores the previous
+scope on normal and exceptional exits. Groups retain transitive evidence and
+are linked to cases by fixture declarations, type/method usage and static field
+references. Unclaimed groups and observed overlapping contexts remain shared.
+Unknown file-resource access is tracked separately from unresolved managed
+execution. C# selection is scoped to recorded compilation ownership and
+observed dependencies; non-C# changes retain conservative resource fallback.
+This does not prove that an external process cannot read C# source as data or
+that changed DI wiring cannot create a new execution path. Full-suite checks
+remain necessary. Index v5 persists resource uncertainty and source ownership.
+
+The real class benchmark changes the operand order in
+WorkspaceRepositoryLinkListQueryService.GetPageAsync in a disposable GrayMoon
+checkout. Impact executes its selected plan and preserves actual TRX rows and
+the JSON report; the diff is restored. It does not push GrayMoon changes.

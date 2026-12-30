@@ -150,7 +150,11 @@ public sealed class IndexBuilder(IProcessGate gate)
             try
             {
                 if (!run.Succeeded) throw new InvalidDataException("Instrumented tests failed: " + DotnetCommand.LastLines(run, 40));
-                return RecordingReader.Read(project.Path, record, Path.Combine(staging, "impact-record.trx"), root, weaver.Sites);
+                var recorded = RecordingReader.Read(project.Path, record, Path.Combine(staging, "impact-record.trx"), root, weaver.Sites);
+                // Keep a concise success report for diagnosing precision regressions.
+                SaveDiagnostics(staging, project.Path, weaver.Sites,
+                    $"Methods: {recorded.TestCount}; managed uncertain: {recorded.UncertainCount}; resource uncertain: {recorded.ResourceUncertainCount}", success: true);
+                return recorded;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -167,7 +171,7 @@ public sealed class IndexBuilder(IProcessGate gate)
     }
 
     // Opt in only: raw evidence can contain local file paths and test output.
-    private static void SaveDiagnostics(string staging, string project, IReadOnlyList<RecordingWeaver.Site> sites, string error)
+    private static void SaveDiagnostics(string staging, string project, IReadOnlyList<RecordingWeaver.Site> sites, string error, bool success = false)
     {
         var destination = Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_DIAGNOSTICS");
         if (string.IsNullOrWhiteSpace(destination)) return;
@@ -175,9 +179,11 @@ public sealed class IndexBuilder(IProcessGate gate)
         {
             var folder = Path.Combine(Path.GetFullPath(destination), Path.GetFileNameWithoutExtension(project) + "-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
-            foreach (var name in new[] { "impact-record.txt", "impact-record.trx" })
+            foreach (var name in success ? new[] { "impact-record.trx" } : new[] { "impact-record.txt", "impact-record.trx" })
                 if (File.Exists(Path.Combine(staging, name)))
                     File.Copy(Path.Combine(staging, name), Path.Combine(folder, name));
+            File.WriteAllText(Path.Combine(folder, "summary.txt"), error);
+            if (success) return;
             using var writer = new StreamWriter(Path.Combine(folder, "probe-map.tsv"));
             static string Encode(string value) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value));
             for (var id = 0; id < sites.Count; id++)

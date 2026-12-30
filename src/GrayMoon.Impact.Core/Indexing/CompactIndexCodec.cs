@@ -7,7 +7,7 @@ namespace GrayMoon.Impact.Core.Indexing;
 /// <summary>Versioned, checksummed binary dictionary index. Uses only BCL APIs (no reflection or database).</summary>
 internal static class CompactIndexCodec
 {
-    private static ReadOnlySpan<byte> Magic => "GMI4"u8;
+    private static ReadOnlySpan<byte> Magic => "GMI5"u8;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int HeaderSize = 4 + 32;
     private const int MaxItems = 1_000_000;
@@ -31,7 +31,7 @@ internal static class CompactIndexCodec
             var projects = index.Projects.Select((name, id) => (name, id))
                 .ToDictionary(p => p.name, p => p.id, RepoPath.Comparer);
             foreach (var project in index.Projects) writer.Write(project);
-            var paths = index.Recordings.SelectMany(p => p.Dependencies.Keys)
+            var paths = index.Recordings.SelectMany(p => p.Dependencies.Keys.Concat(p.Sources))
                 .Distinct(RepoPath.Comparer).Order(RepoPath.Comparer).ToArray();
             var pathIds = paths.Select((name, id) => (name, id))
                 .ToDictionary(p => p.name, p => p.id, RepoPath.Comparer);
@@ -50,6 +50,9 @@ internal static class CompactIndexCodec
                 }
                 WritePosting(writer, project.Uncertain);
                 WritePosting(writer, project.Theories);
+                WritePosting(writer, project.ResourceUncertain);
+                writer.Write7BitEncodedInt(project.Sources.Count);
+                foreach (var source in project.Sources.OrderBy(name => pathIds[name])) writer.Write7BitEncodedInt(pathIds[source]);
                 writer.Write7BitEncodedInt(project.DependencyCount);
                 foreach (var (name, posting) in project.Dependencies.OrderBy(p => pathIds[p.Key]))
                 {
@@ -156,6 +159,18 @@ internal static class CompactIndexCodec
             }
             var uncertain = Posting(count);
             var theories = Posting(count);
+            var resourceUncertain = Posting(count);
+            var sourceCount = Number(paths.Length);
+            Charge(64L * sourceCount);
+            var sources = new string[sourceCount];
+            var lastSource = -1;
+            for (var i = 0; i < sourceCount; i++)
+            {
+                var source = Number(paths.Length - 1);
+                if (source <= lastSource) throw new InvalidDataException("Unsorted source ownership.");
+                lastSource = source;
+                sources[i] = paths[source];
+            }
             var dependenciesCount = Number(paths.Length);
             Charge(64L * dependenciesCount);
             var dependencies = new Dictionary<string, PostingSet>(dependenciesCount, RepoPath.Comparer);
@@ -169,7 +184,7 @@ internal static class CompactIndexCodec
                 if (posting.Count == 0) throw new InvalidDataException("Empty dependency posting.");
                 dependencies.Add(paths[id], posting);
             }
-            recordings[p] = new RecordedProject(projects[projectId], names, counts, dependencies, uncertain, theories);
+            recordings[p] = new RecordedProject(projects[projectId], names, counts, dependencies, uncertain, theories, resourceUncertain, sources);
         }
         if (reader.BaseStream.ReadByte() != -1) throw new InvalidDataException("Trailing compact index content.");
         return new(version, root, commit, configuration, projects, recordings);

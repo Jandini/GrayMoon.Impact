@@ -74,4 +74,53 @@ public sealed class IndexIntegrationTests
         }
         finally { var path = IndexStore.Location(git.Root, "Debug"); if (File.Exists(path)) File.Delete(path); }
     }
+    [Fact]
+    public async Task Scoped_static_initialization_and_fixtures_do_not_poison_unrelated_tests()
+    {
+        using var git = new GitFixture();
+        git.Write(".gitignore", "**/bin/\n**/obj/\n");
+        git.Write("app/App.csproj", Library());
+        git.Write("app/StaticHelper.cs", "namespace Demo; public static class StaticHelper { public static int Read() => 42; }");
+        git.Write("app/StaticThing.cs", "namespace Demo; public static class StaticThing { public static readonly int Value = StaticHelper.Read(); public static int Get() => Value; }");
+        git.Write("app/FixtureDependency.cs", "namespace Demo; public static class FixtureDependency { public static int Read() => 7; }");
+        git.Write("app/Unrelated.cs", "namespace Demo; public static class Unrelated { public static int Read() => 1; }");
+        git.Write("tests/Tests.csproj", Library(XunitOnVsTest + Reference("../app/App.csproj")));
+        git.Write("tests/Tests.cs", """
+            namespace Demo;
+            public sealed class Fixture
+            {
+                public Fixture() { Value = FixtureDependency.Read(); _ = System.IO.Directory.GetCurrentDirectory(); }
+                public int Value { get; }
+                public void Throw() => throw new System.InvalidOperationException();
+            }
+            public sealed class FixtureTests(Fixture fixture) : Xunit.IClassFixture<Fixture>
+            {
+                [Xunit.Fact] public void First() { Xunit.Assert.Throws<System.InvalidOperationException>(fixture.Throw); Xunit.Assert.Equal(7, fixture.Value); }
+                [Xunit.Fact] public void Second() => Xunit.Assert.Equal(7, fixture.Value);
+            }
+            public sealed class StaticTests
+            {
+                [Xunit.Fact] public void Field() => Xunit.Assert.Equal(42, StaticThing.Value);
+                [Xunit.Fact] public void Method() => Xunit.Assert.Equal(42, StaticThing.Get());
+                [Xunit.Fact] public void Independent() => Xunit.Assert.Equal(1, Unrelated.Read());
+            }
+            """);
+        git.Commit();
+        try
+        {
+            var result = await new IndexBuilder(new ProcessGate()).BuildAsync(git.Root, "Debug", null, default);
+            Assert.True(result.Recorded == 1, string.Join("\n", result.Warnings));
+            var index = IndexStore.Read(git.Root, "Debug");
+            Assert.NotNull(index);
+            var project = Assert.Single(index.Recordings);
+            string[] Methods(string file) => project.Dependencies[file].Ids(project.TestCount).Select(id => project.Names[id]).ToArray();
+            Assert.Equal(["Demo.StaticTests.Field", "Demo.StaticTests.Method"], Methods("app/StaticHelper.cs"));
+            Assert.Equal(["Demo.FixtureTests.First", "Demo.FixtureTests.Second"], Methods("app/FixtureDependency.cs"));
+            Assert.Equal(["Demo.StaticTests.Independent"], Methods("app/Unrelated.cs"));
+            Assert.Equal(0, project.UncertainCount);
+            Assert.Equal(["Demo.FixtureTests.First", "Demo.FixtureTests.Second"],
+                project.ResourceUncertain.Ids(project.TestCount).Select(id => project.Names[id]));
+        }
+        finally { var path = IndexStore.Location(git.Root, "Debug"); if (File.Exists(path)) File.Delete(path); }
+    }
 }

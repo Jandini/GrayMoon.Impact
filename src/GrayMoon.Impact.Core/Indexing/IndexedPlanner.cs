@@ -38,7 +38,7 @@ internal sealed class IndexedPlanner(IProcessGate gate)
             Path.GetExtension(f.Path).ToLowerInvariant() is not (".cs" or ".js" or ".mjs" or ".cjs" or ".css" or ".html" or ".txt" or ".md")))
             return null;
 
-        if (changes.Files.Any(file => !index.Recordings.Any(p => p.Lookup(file.Path).Any())))
+        if (changes.Files.Any(file => !index.Recordings.Any(p => p.Lookup(file.Path).Any() || p.Sources.Contains(file.Path))))
             return null;
         var projects = index.Projects.Select(path => new Project(path, new HashSet<string>(), [], true, false)).ToArray();
         var planned = new List<Project>();
@@ -50,10 +50,24 @@ internal sealed class IndexedPlanner(IProcessGate gate)
             // Union compressed integer postings in one bitset, resolving names
             // only for selected methods. Lookups visit exact and ancestor paths.
             var selected = new BitArray(recorded.TestCount);
-            recorded.Uncertain.UnionInto(selected);
             foreach (var file in changes.Files)
-                foreach (var posting in recorded.Lookup(file.Path))
-                    posting.UnionInto(selected);
+            {
+                var managed = Path.GetExtension(file.Path).Equals(".cs", StringComparison.OrdinalIgnoreCase);
+                var postings = recorded.Lookup(file.Path).ToArray();
+                foreach (var posting in postings) posting.UnionInto(selected);
+                if (managed)
+                {
+                    // Historical managed-code evidence is limited to the
+                    // recorded compilation closure and observed resource reads.
+                    if (recorded.Sources.Contains(file.Path) || postings.Length != 0)
+                        recorded.Uncertain.UnionInto(selected);
+                }
+                else
+                {
+                    recorded.Uncertain.UnionInto(selected);
+                    recorded.ResourceUncertain.UnionInto(selected);
+                }
+            }
             var selectedCount = 0;
             foreach (bool value in selected)
                 if (value) selectedCount++;
@@ -83,7 +97,7 @@ internal sealed class IndexedPlanner(IProcessGate gate)
             [], paths)).ToArray();
         var plan = new TestPlan(false, [], planned, files) { MethodSelections = filters };
         var warnings = new[] { new ImpactWarning("experimental-recorded-index", "",
-            "Historical runtime evidence is provisional; newly reachable branches, changed DI wiring and unobserved resources may require wider execution. Run the full suite before merging.") };
+            "Historical runtime evidence is provisional; C# selection uses recorded compilation ownership and observed reads. Newly reachable branches, changed DI wiring, external processes and unobserved resources may require wider execution. Run the full suite before merging.") };
         return new AnalysisResult(index.Root, changes, new ProjectGraph(projects, [], []), plan, warnings);
     }
 }

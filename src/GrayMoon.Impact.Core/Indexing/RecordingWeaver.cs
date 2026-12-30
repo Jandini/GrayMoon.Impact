@@ -6,8 +6,9 @@ namespace GrayMoon.Impact.Core.Indexing;
 /// <summary>Weaves only private output copies; never writes the developer's original DLLs.</summary>
 internal sealed class RecordingWeaver(string root, string recorder)
 {
-    internal sealed record Site(string[] Sources, string? Test, bool IsTheory = false);
+    internal sealed record Site(string[] Sources, string? Test, bool IsTheory = false, string[]? Groups = null);
     internal List<Site> Sites { get; } = [];
+    private readonly HashSet<string> _fixtureTypes = new(StringComparer.Ordinal);
 
     internal void Weave(string path, bool isTest)
     {
@@ -34,12 +35,15 @@ internal sealed class RecordingWeaver(string root, string recorder)
         if (module.Assembly.Name.HasPublicKey || (module.Attributes & ModuleAttributes.StrongNameSigned) != 0)
             throw new InvalidDataException("Signed assemblies are not supported by recording.");
         var hit = module.ImportReference(probe.Methods.Single(m => m.Name == "Hit"));
-        var sharedHit = module.ImportReference(probe.Methods.Single(m => m.Name == "SharedHit"));
+        var enterGroup = module.ImportReference(probe.Methods.Single(m => m.Name == "EnterGroup"));
+        var exitGroup = module.ImportReference(probe.Methods.Single(m => m.Name == "ExitGroup"));
         var testHit = module.ImportReference(probe.Methods.Single(m => m.Name == "TestHit"));
         var access = module.ImportReference(probe.Methods.Single(m => m.Name == "FileAccess"));
         var uncertain = module.ImportReference(probe.Methods.Single(m => m.Name == "Uncertain"));
+        var resourceUnknown = module.ImportReference(probe.Methods.Single(m => m.Name == "ResourceUncertain"));
         var types = Types(module.Types).ToArray();
         var testAttributes = new XunitAttributeClassifier();
+        var groups = new RecordingGroups(types, isTest, _fixtureTypes);
         // Implicit constructors, auto-property accessors and compiler-generated
         // helpers often have no visible sequence point of their own. Associate
         // them with all known documents of the containing type (including partial
@@ -67,16 +71,8 @@ internal sealed class RecordingWeaver(string root, string recorder)
             // incorrectly implying an unknown external resource dependency.
             return moduleDocuments;
         }
-        var fixtures = types.SelectMany(t => t.Interfaces)
-            .Select(i => i.InterfaceType).OfType<GenericInstanceType>()
-            .Where(i => i.ElementType.FullName is "Xunit.IClassFixture`1" or "Xunit.ICollectionFixture`1")
-            .SelectMany(i => i.GenericArguments).Select(t => t.FullName).ToHashSet(StringComparer.Ordinal);
         foreach (var type in types)
         {
-            var sharedFixture = fixtures.Contains(type.FullName);
-            // Nested state machines of fixtures also execute in the shared scope.
-            for (var owner = type.DeclaringType; owner is not null; owner = owner.DeclaringType)
-                sharedFixture |= fixtures.Contains(owner.FullName);
             foreach (var method in type.Methods.Where(m => m.HasBody && m.Body.Instructions.Count > 0))
             {
                 var sources = Sources(method);
@@ -84,11 +80,12 @@ internal sealed class RecordingWeaver(string root, string recorder)
                 var test = kind != XunitTestKind.None
                     ? type.FullName.Replace('/', '+') + "." + method.Name : null;
                 var id = Sites.Count;
-                Sites.Add(new Site(sources, test, kind == XunitTestKind.Theory));
                 var il = method.Body.GetILProcessor();
                 var original = method.Body.Instructions.ToArray();
-                il.InsertBefore(original[0], il.Create(OpCodes.Ldc_I4, id));
-                il.InsertBefore(original[0], il.Create(OpCodes.Call, test is not null ? testHit : sharedFixture || method.IsConstructor && method.IsStatic ? sharedHit : hit));
+                Sites.Add(new Site(sources, test, kind == XunitTestKind.Theory, groups.Uses(method, test is not null, original)));
+                var entry = il.Create(OpCodes.Ldc_I4, id);
+                il.InsertBefore(original[0], entry);
+                il.InsertBefore(original[0], il.Create(OpCodes.Call, test is not null ? testHit : hit));
 
                 // Preserve branch and EH targets by replacing the original call instruction
                 // in place; only one-string static call signatures can be duplicated safely.
@@ -112,7 +109,7 @@ internal sealed class RecordingWeaver(string root, string recorder)
                         il.InsertAfter(record, call);
                     }
                     else if (name is "System.IO.File" or "System.IO.Directory" or "System.IO.FileStream" or
-                        "System.IO.StreamReader" or "System.Diagnostics.Process" ||
+                        "System.IO.StreamReader" || name == "System.Diagnostics.Process" && target.Name == "Start" ||
                         name.StartsWith("System.Reflection.Emit.", StringComparison.Ordinal) ||
                         name.StartsWith("System.Runtime.InteropServices.", StringComparison.Ordinal))
                     {
@@ -120,10 +117,13 @@ internal sealed class RecordingWeaver(string root, string recorder)
                             throw new InvalidDataException("Unsupported prefixed resource call.");
                         var call = il.Create(instruction.OpCode, target);
                         instruction.OpCode = OpCodes.Call;
-                        instruction.Operand = uncertain;
+                        instruction.Operand = name is "System.IO.File" or "System.IO.Directory" or "System.IO.FileStream" or "System.IO.StreamReader"
+                            ? resourceUnknown : uncertain;
                         il.InsertAfter(instruction, call);
                     }
                 }
+                if (groups.Scope(method) is { } group)
+                    RecordingGroups.Wrap(method, il, entry, group, enterGroup, exitGroup);
                 // Inserting IL can invalidate short branch displacements.
                 foreach (var instruction in method.Body.Instructions)
                     instruction.OpCode = LongBranch(instruction.OpCode);
