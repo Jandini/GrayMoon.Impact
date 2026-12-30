@@ -142,8 +142,15 @@ public sealed class IndexBuilder(IProcessGate gate)
                 "/Logger:trx;LogFileName=impact-record.trx");
             var environment = new Dictionary<string, string?>(request.Environment) { ["GRAYMOON_IMPACT_RECORDING"] = record };
             var run = await gate.RunAsync(request with { Environment = environment, OutputLimit = 16 * 1024 * 1024 }, token).ConfigureAwait(false);
-            if (!run.Succeeded) throw new InvalidDataException("Instrumented tests failed: " + DotnetCommand.LastLines(run, 12));
-            return RecordingReader.Read(project.Path, record, Path.Combine(staging, "impact-record.trx"), root, weaver.Sites);
+            if (!run.Succeeded) throw new InvalidDataException("Instrumented tests failed: " + DotnetCommand.LastLines(run, 40));
+            try
+            {
+                return RecordingReader.Read(project.Path, record, Path.Combine(staging, "impact-record.trx"), root, weaver.Sites);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new InvalidDataException(ex.Message + "\n" + DotnetCommand.LastLines(run, 40), ex);
+            }
         }
         finally
         {

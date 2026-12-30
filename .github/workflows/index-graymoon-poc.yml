@@ -1,0 +1,64 @@
+name: Record GrayMoon main (POC)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [poc]
+    paths:
+      - '.github/workflows/index-graymoon-poc.yml'
+      - 'src/GrayMoon.Impact.Recorder/**'
+      - 'src/GrayMoon.Impact.Core/Indexing/**'
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      DOTNET_NOLOGO: 1
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DO_NOT_TRACK: 1
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish POC executable
+        run: dotnet publish src/GrayMoon.Impact.Cli/GrayMoon.Impact.Cli.csproj -c Release -o "$RUNNER_TEMP/impact" --self-contained false -p:PackAsTool=false -p:UseAppHost=true
+      - name: Fresh clone of GrayMoon main
+        run: |
+          git clone --branch main --single-branch https://github.com/Jandini/GrayMoon.git "$RUNNER_TEMP/GrayMoon"
+          git -C "$RUNNER_TEMP/GrayMoon" rev-parse HEAD
+          git -C "$RUNNER_TEMP/GrayMoon" status --porcelain
+      - name: Record GrayMoon index and print status
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/GrayMoon"
+          set +e
+          start=$SECONDS
+          "$RUNNER_TEMP/impact/gm-impact" index 2>&1 | tee "$RUNNER_TEMP/graymoon-index.log"
+          code=${PIPESTATUS[0]}
+          elapsed=$((SECONDS-start))
+          "$RUNNER_TEMP/impact/gm-impact" status 2>&1 | tee "$RUNNER_TEMP/graymoon-status.log"
+          {
+            echo "### GrayMoon index recording"
+            echo "- GrayMoon commit: $(git rev-parse HEAD)"
+            echo "- Recording exit code: $code"
+            echo "- Recording duration: ${elapsed}s"
+            echo '~~~'
+            cat "$RUNNER_TEMP/graymoon-status.log"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: graymoon-index-diagnostics
+          path: |
+            ${{ runner.temp }}/graymoon-index.log
+            ${{ runner.temp }}/graymoon-status.log
+          if-no-files-found: ignore
+          retention-days: 7

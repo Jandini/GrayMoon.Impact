@@ -56,6 +56,6 @@ public sealed class IndexIntegrationTests
                 new ImpactRequest(ImpactMode.Analyze, new AnalysisRequest(git.Root)) { UseRecordedIndex = true }, default);
             Assert.Equal("Demo.Tests.Dependent", Assert.Single(Assert.Single(plan.Analysis!.Plan.MethodSelections).Value.Methods).Key);
         }
-        finally { File.Delete(IndexStore.Location(git.Root, "Debug")); }
+        finally { var path = IndexStore.Location(git.Root, "Debug"); if (File.Exists(path)) File.Delete(path); }
     }
 }
