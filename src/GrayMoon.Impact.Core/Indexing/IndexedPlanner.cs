@@ -60,8 +60,10 @@ internal sealed class IndexedPlanner(IProcessGate gate)
                 if (managed)
                 {
                     // Historical managed-code evidence is limited to the
-                    // recorded compilation closure and observed resource reads.
-                    if (recorded.Sources.Contains(file.Path) || postings.Length != 0)
+                    // recorded compilation closure. Resource-only consumers are
+                    // already selected by their observed postings; those reads do
+                    // not imply all opaque managed calls can reach this assembly.
+                    if (recorded.Sources.Contains(file.Path))
                         recorded.Uncertain.UnionInto(selected);
                 }
                 else
@@ -97,15 +99,11 @@ internal sealed class IndexedPlanner(IProcessGate gate)
                 var count = recorded.Counts[id];
                 if (filtersText.Length != 0) filtersText.Append('|');
                 filtersText.Append("FullyQualifiedName").Append(count > 1 || theory[id] ? '~' : '=').Append(name);
-                if (filtersText.Length > 15000) break;
                 methods.Add(name, count);
             }
             var filter = filtersText.ToString();
             if (filter.Length > 15000)
-            {
-                details.Add(new ImpactWarning("recorded-filter-limit", project.Path, "Candidate method filter exceeds the command-line limit; executing whole project."));
-                continue;
-            }
+                details.Add(new ImpactWarning("recorded-filter-file", project.Path, "Large method filter will be supplied through a VSTest settings file."));
             filters.Add(project.Path, new MethodSelection(filter, methods, recorded.TestCount) { RequiresBuild = true });
         }
         var paths = planned.Select(p => p.Path).ToArray();

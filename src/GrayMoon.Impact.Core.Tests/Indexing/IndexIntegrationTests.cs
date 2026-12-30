@@ -16,6 +16,22 @@ public sealed class IndexIntegrationTests
         git.Write("app/App.csproj", Library());
         git.Write("app/Number.cs", "namespace Demo; public static class Number { public static int Get() => 1; }");
         git.Write("app/data.js", "one");
+        git.Write("app/Collection.cs", """
+            namespace Demo;
+            [System.Runtime.CompilerServices.InlineArray(4)]
+            public struct Buffer { private int _element0; }
+            public static class Collection
+            {
+                public static System.Collections.Generic.IReadOnlyList<int> Create() => [1, 2, 3];
+                public static int Get()
+                {
+                    Buffer buffer = default;
+                    buffer[0] = 1;
+                    System.ReadOnlySpan<int> span = buffer;
+                    return span[0];
+                }
+            }
+            """);
         git.Write("tests/Tests.csproj", Library(XunitOnVsTest + Reference("../app/App.csproj")));
         git.Write("tests/Tests.cs", """
             namespace Demo;
@@ -38,7 +54,7 @@ public sealed class IndexIntegrationTests
                     _ = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Linux);
                     _ = System.Reflection.Emit.OpCodes.Nop.Value;
                 }
-                [Xunit.Fact] public void Independent() => Xunit.Assert.True(true);
+                [Xunit.Fact] public void Independent() { Xunit.Assert.Equal(1, Collection.Get()); Xunit.Assert.Equal(3, Collection.Create().Count); }
             }
             """);
         git.Commit();
@@ -53,6 +69,7 @@ public sealed class IndexIntegrationTests
             var project = Assert.Single(index.Recordings);
             Assert.Equal(["Demo.Tests.Reader"], project.Dependencies["app/data.js"].Ids(project.TestCount).Select(id => project.Names[id]));
             Assert.Equal(["Demo.Tests.Dependent"], project.Dependencies["app/Number.cs"].Ids(project.TestCount).Select(id => project.Names[id]));
+            Assert.Equal(["Demo.Tests.Independent"], project.Dependencies["app/Collection.cs"].Ids(project.TestCount).Select(id => project.Names[id]));
             Assert.Equal(0, project.UncertainCount);
             Assert.Equal(0, project.ResourceUncertainCount);
             Assert.Equal(2, project.Counts[Array.IndexOf(project.Names, "Demo.Tests.Reader")]);

@@ -78,17 +78,23 @@ internal sealed class RecordingWeaver(string root, string recorder)
             foreach (var method in type.Methods.Where(m => m.HasBody && m.Body.Instructions.Count > 0))
             {
                 var (sources, mapping) = Sources(method);
+                var infrastructure = mapping is "module" or "unmapped" && CompilerInfrastructure.IsInfrastructure(method);
+                if (infrastructure) { sources = []; mapping = "compiler-infrastructure"; }
                 var kind = isTest ? testAttributes.Classify(method) : XunitTestKind.None;
                 var test = kind != XunitTestKind.None
                     ? type.FullName.Replace('/', '+') + "." + method.Name : null;
                 var id = Sites.Count;
                 var il = method.Body.GetILProcessor();
                 var original = method.Body.Instructions.ToArray();
-                Sites.Add(new Site(sources, test, kind == XunitTestKind.Theory, groups.Uses(method, test is not null, original),
-                    method.FullName, Mapping: mapping));
-                var entry = il.Create(OpCodes.Ldc_I4, id);
-                il.InsertBefore(original[0], entry);
-                il.InsertBefore(original[0], il.Create(OpCodes.Call, test is not null ? testHit : hit));
+                var entry = original[0];
+                if (!infrastructure || test is not null)
+                {
+                    Sites.Add(new Site(sources, test, kind == XunitTestKind.Theory, groups.Uses(method, test is not null, original),
+                        method.FullName, Mapping: mapping));
+                    entry = il.Create(OpCodes.Ldc_I4, id);
+                    il.InsertBefore(original[0], entry);
+                    il.InsertBefore(original[0], il.Create(OpCodes.Call, test is not null ? testHit : hit));
+                }
 
                 // Preserve branch and EH targets by replacing the original call instruction
                 // in place; only one-string static call signatures can be duplicated safely.
@@ -119,7 +125,7 @@ internal sealed class RecordingWeaver(string root, string recorder)
                         il.InsertAfter(marker, call);
                     }
                 }
-                if (groups.Scope(method) is { } group)
+                if (!infrastructure && groups.Scope(method) is { } group)
                     RecordingGroups.Wrap(method, il, entry, group, enterGroup, exitGroup);
                 // Inserting IL can invalidate short branch displacements.
                 foreach (var instruction in method.Body.Instructions)

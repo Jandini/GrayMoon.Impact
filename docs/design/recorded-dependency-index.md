@@ -272,3 +272,38 @@ execution. Actual process launch, dynamic code generation and other native
 interop remain conservative. These changes address confirmed false-positive
 mechanisms; the precise cause of project-wide App uncertainty must be
 established from the next real recording's provenance. V5 requires reindexing.
+
+## V7 precision and elapsed-time benchmark
+
+V6 diagnostics established that source-less Roslyn inline-array and collection
+expression infrastructure was incorrectly mapped to all assembly source files,
+and that MemoryMarshal.CreateReadOnlySpan introduced project-wide uncertainty.
+V7 does not assign independent source dependencies to the recognized
+CompilerGenerated infrastructure types/methods when they lack source ownership;
+the originating user code is recorded normally, and opaque operations in
+those helpers remain instrumented. Unknown generated types retain conservative
+fallback. MemoryMarshal.CreateSpan/CreateReadOnlySpan and CollectionsMarshal.SetCount
+are memory/list operations, not dynamic execution. Managed uncertainty is widened
+only inside recorded compilation ownership, not for projects merely reading a
+C# file as text. Explicit observed resource consumers are still selected.
+V7 requires rebuilding an older index. Historical evidence remains experimental.
+
+Indexed method filters no longer silently fall back to the whole project at
+15,000 characters. The runner uses a generated VSTest RunConfiguration/TestCaseFilter
+settings file for larger expressions, keeping the original project build and
+one test invocation. Projects with preconfigured runsettings are explicitly
+rejected for this transport until preserving their existing settings is supported;
+the small-filter path is unchanged. Integration coverage exercises >15,000-character
+filters with an excluded failing test, and real compiler-generated inline arrays
+and collection expressions. The VSTest settings transport follows
+https://learn.microsoft.com/en-us/visualstudio/test/configure-unit-tests-by-using-a-dot-runsettings-file.
+
+The GrayMoon benchmark records per-project build, preparation/weave, test and
+reconciliation durations; it executes the actual workspace query change first
+with indexed selection, then with the full suite on the same runner and same
+modified checkout. The full-suite control has warm build outputs, favoring the
+control rather than exaggerating Impact's savings. Wall time is measured by
+/usr/bin/time, not inferred from the fraction of selected tests. The comparison
+records actual test rows, Branch Activity/script rows, wall-clock reduction and
+speedup, project durations, and both exit codes. Full recording cost is tracked
+separately from each edit/run; differential recording is not yet implemented.

@@ -1,6 +1,7 @@
 using GrayMoon.Impact.Core.Processes;
 using GrayMoon.Impact.Core.Projects;
 using GrayMoon.Impact.Core.Running;
+using GrayMoon.Impact.Core.Selection;
 using GrayMoon.Impact.Core.Tests.Support;
 using static GrayMoon.Impact.Core.Tests.Support.Projects;
 
@@ -15,11 +16,11 @@ public abstract class TestRunnerTests : IDisposable
 
     public void Dispose() => _folder.Dispose();
 
-    private protected Task<ProjectRun> RunAsync(string members, TimeSpan? timeout = null, int frameworks = 1, string? configuration = null, IProcessGate? gate = null)
+    private protected Task<ProjectRun> RunAsync(string members, TimeSpan? timeout = null, int frameworks = 1, string? configuration = null, IProcessGate? gate = null, MethodSelection? selection = null)
     {
         _folder.Write("t/T.cs", $"using System; using System.Threading; using Xunit; namespace N; public class T {{ {members} }}");
         var project = new Project("t/T.csproj", new HashSet<string>(), [], IsTestProject: true, UsesMtp: false) { TestFrameworkCount = frameworks };
-        return new TestRunner(gate ?? new ProcessGate()).RunAsync(_folder.Path, project, configuration, timeout, default);
+        return new TestRunner(gate ?? new ProcessGate()).RunAsync(_folder.Path, project, configuration, timeout, default, selection);
     }
 }
 
@@ -52,6 +53,25 @@ public sealed class TestRunnerResultTests : TestRunnerTests
         });
         Assert.Equal(failed.Tests.Count, failed.Tests.Select(test => test.CaseId).Distinct().Count());
         Assert.Equal(ProjectRunStatus.Passed, skipped.Status);
+    }
+}
+
+public sealed class LargeFilterTests : TestRunnerTests
+{
+    [Fact]
+    public async Task A_large_filter_runs_only_selected_methods_in_one_test_host()
+    {
+        var names = Enumerable.Range(0, 250).Select(i => "M" + i.ToString("D3") + new string('X', 60)).ToArray();
+        var methods = names.ToDictionary(name => "N.T." + name, _ => 1, StringComparer.Ordinal);
+        var filter = string.Join('|', methods.Keys.Select(name => "FullyQualifiedName=" + name));
+        Assert.True(filter.Length > 15000);
+        var selection = new MethodSelection(filter, methods, methods.Count + 1) { RequiresBuild = true };
+        var source = string.Join("\n", names.Select(name => "[Fact] public void " + name + "() { }")) +
+            "[Fact] public void Excluded() => Assert.Fail(\"The filter was ignored.\");";
+        var result = await RunAsync(source, selection: selection);
+        Assert.True(result.Status == ProjectRunStatus.Passed, result.Message + "\n" + result.Output);
+        Assert.Equal(new TestCounts(names.Length, names.Length, 0, 0), result.Counts);
+        Assert.All(result.Tests, test => Assert.True(selection.Contains(test.ClassName, test.MethodName)));
     }
 }
 

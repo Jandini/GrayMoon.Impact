@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Reflection;
@@ -44,7 +45,7 @@ public sealed class IndexBuilder(IProcessGate gate)
                 if (project.UsesMtp || project.TestFrameworkCount != 1)
                     throw new InvalidDataException("Only single-target xUnit/VSTest is supported.");
                 var closure = Closure(project, graph);
-                recordings.Add(await RecordAsync(git.Root, configuration, project, closure, recorder, token).ConfigureAwait(false));
+                recordings.Add(await RecordAsync(git.Root, configuration, project, closure, recorder, progress, token).ConfigureAwait(false));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -85,11 +86,13 @@ public sealed class IndexBuilder(IProcessGate gate)
     }
 
     private async Task<RecordedProject> RecordAsync(string root, string configuration, Project project,
-        IReadOnlyList<Project> closure, string recorder, CancellationToken token)
+        IReadOnlyList<Project> closure, string recorder, Action<string>? progress, CancellationToken token)
     {
+        var clock = Stopwatch.StartNew();
         var result = await gate.RunAsync(DotnetCommand.Create(root, null, "build", RepoPath.ToFull(root, project.Path),
             "--configuration", configuration, "--no-incremental", "--nologo"), token).ConfigureAwait(false);
         if (!result.Succeeded) throw new InvalidDataException("Build failed: " + DotnetCommand.LastLines(result));
+        var buildMs = clock.ElapsedMilliseconds;
         var outputs = new List<string>();
         foreach (var item in closure)
         {
@@ -131,6 +134,7 @@ public sealed class IndexBuilder(IProcessGate gate)
                 weaver.Weave(copy, RepoPath.Comparer.Equals(path, outputs[0]));
             }
 
+            var preparationMs = clock.ElapsedMilliseconds - buildMs;
             var settings = Path.Combine(staging, "impact.runsettings");
             var collector = new XElement("InProcDataCollector",
                 new XAttribute("friendlyName", "GrayMoon Impact"),
@@ -146,7 +150,10 @@ public sealed class IndexBuilder(IProcessGate gate)
                 "/Settings:" + settings, "/TestAdapterPath:" + staging, "/ResultsDirectory:" + staging,
                 "/Logger:trx;LogFileName=impact-record.trx");
             var environment = new Dictionary<string, string?>(request.Environment) { ["GRAYMOON_IMPACT_RECORDING"] = record };
+            var executionStart = clock.ElapsedMilliseconds;
             var run = await gate.RunAsync(request with { Environment = environment, OutputLimit = 16 * 1024 * 1024 }, token).ConfigureAwait(false);
+            var executionMs = clock.ElapsedMilliseconds - executionStart;
+            var reconcileStart = clock.ElapsedMilliseconds;
             try
             {
                 if (!run.Succeeded) throw new InvalidDataException("Instrumented tests failed: " + DotnetCommand.LastLines(run, 40));
@@ -157,6 +164,8 @@ public sealed class IndexBuilder(IProcessGate gate)
                 // Keep a concise success report for diagnosing precision regressions.
                 SaveDiagnostics(staging, project.Path, weaver.Sites,
                     $"Methods: {recorded.TestCount}; managed uncertain: {recorded.UncertainCount}; resource uncertain: {recorded.ResourceUncertainCount}", success: true);
+                progress?.Invoke($"Recording timing {project.Path}: build={buildMs}ms, preparation/weave={preparationMs}ms, " +
+                    $"tests={executionMs}ms, reconciliation={clock.ElapsedMilliseconds - reconcileStart}ms, total={clock.ElapsedMilliseconds}ms.");
                 return recorded;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

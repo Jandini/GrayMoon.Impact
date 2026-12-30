@@ -38,7 +38,8 @@ internal static class RecordingOperation
         if (type.StartsWith("System.Reflection.Emit.", StringComparison.Ordinal)) return Kind.ManagedUnknown;
         // Platform detection and a managed List<T> span do not execute native code.
         if (type is "System.Runtime.InteropServices.RuntimeInformation" or "System.Runtime.InteropServices.OSPlatform" ||
-            type == "System.Runtime.InteropServices.CollectionsMarshal" && name == "AsSpan")
+            type == "System.Runtime.InteropServices.CollectionsMarshal" && name is "AsSpan" or "SetCount" ||
+            type == "System.Runtime.InteropServices.MemoryMarshal" && name is "CreateSpan" or "CreateReadOnlySpan")
             return Kind.None;
         if (type.StartsWith("System.Runtime.InteropServices.", StringComparison.Ordinal)) return Kind.ManagedUnknown;
         return Kind.None;
