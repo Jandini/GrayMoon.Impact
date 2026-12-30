@@ -84,7 +84,7 @@ public sealed class CompactIndexTests
         Assert.Equal(names, loaded.Names);
         Assert.Equal(counts, loaded.Counts);
         Assert.Equal(402, loaded.DependencyCount);
-        Assert.Equal(0, loaded.Dependencies["src/shared/File0000.cs"].Data.Length);
+        Assert.Empty(loaded.Dependencies["src/shared/File0000.cs"].Data);
         Assert.Equal(size, loaded.Dependencies["src/shared/File0000.cs"].Count);
         Assert.Equal([3, 73, 902], loaded.Dependencies["src/activity/layout.js"].Ids(size));
         var selected = new BitArray(size);
