@@ -80,8 +80,9 @@ gm-impact index --no-progress    # original concise messages, no live telemetry
 gm-impact index --no-color       # no colors
 ```
 
-Progress is written to stderr. The final stdout summary and index path are
-unchanged. This is diagnostic telemetry only, not a change to the index format.
+Progress is written to stderr. Recording phase timings and the overall elapsed
+time are displayed in seconds, minutes and hours; JSON run reports retain numeric
+millisecond timings. The final stdout summary and index path are unchanged. This is diagnostic telemetry only, not a change to the index format.
 
 Indexing builds and weaves private copies of net10.0 xUnit/VSTest test outputs,
 records test-to-source-file and supported file-access dependencies, and writes

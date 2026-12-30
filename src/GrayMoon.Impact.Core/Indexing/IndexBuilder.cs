@@ -18,6 +18,7 @@ public sealed class IndexBuilder(IProcessGate gate)
     public async Task<IndexBuildResult> BuildAsync(string folder, string configuration, Action<string>? progress,
         CancellationToken token, Action<IndexRecordingProgress>? observe = null)
     {
+        var totalClock = Stopwatch.StartNew();
         observe?.Invoke(new(IndexRecordingPhase.Discovering));
         if (!configuration.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-' or '.'))
             throw new ImpactException(ImpactExitCode.CommandLine, "Unsupported configuration name.");
@@ -88,6 +89,8 @@ public sealed class IndexBuilder(IProcessGate gate)
         observe?.Invoke(final with { Phase = IndexRecordingPhase.WritingIndex });
         IndexStore.Write(index);
         observe?.Invoke(final with { Phase = IndexRecordingPhase.Completed });
+        progress?.Invoke($"Recording finished: {recordings.Count}/{projects.Length} projects, " +
+            $"{recordedMethods:N0} test methods; elapsed {RecordingDuration.Format(totalClock.ElapsedMilliseconds)}.");
         progress?.Invoke($"Compact index: {new FileInfo(IndexStore.Location(git.Root, configuration)).Length:N0} bytes; " +
             $"{recordings.Sum(p => p.PostingBytes):N0} posting payload bytes.");
         return new IndexBuildResult(IndexStore.Location(git.Root, configuration), projects.Length,
@@ -223,8 +226,11 @@ public sealed class IndexBuilder(IProcessGate gate)
                 // Keep a concise success report for diagnosing precision regressions.
                 SaveDiagnostics(staging, project.Path, weaver.Sites,
                     $"Methods: {recorded.TestCount}; managed uncertain: {recorded.UncertainCount}; resource uncertain: {recorded.ResourceUncertainCount}", success: true);
-                progress?.Invoke($"Recording timing {project.Path}: build={buildMs}ms, preparation/weave={preparationMs}ms, " +
-                    $"tests={executionMs}ms, reconciliation={clock.ElapsedMilliseconds - reconcileStart}ms, total={clock.ElapsedMilliseconds}ms.");
+                var totalMs = clock.ElapsedMilliseconds;
+                progress?.Invoke($"Recording timing {project.Path}: " +
+                    $"build={RecordingDuration.Format(buildMs)}, preparation/weave={RecordingDuration.Format(preparationMs)}, " +
+                    $"tests={RecordingDuration.Format(executionMs)}, reconciliation={RecordingDuration.Format(totalMs - reconcileStart)}, " +
+                    $"total={RecordingDuration.Format(totalMs)}.");
                 return recorded;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
