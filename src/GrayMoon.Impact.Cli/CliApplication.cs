@@ -145,6 +145,8 @@ internal sealed class CliApplication(CliEnvironment environment)
             environment.Out.WriteLine(index.Commit == changes.Comparison.Head ? "Index baseline matches HEAD." : "Index baseline differs from HEAD; use --base with the recorded commit or refresh.");
             var path = IndexStore.Location(git.Root, config);
             environment.Out.WriteLine($"Index size: {new FileInfo(path).Length:N0} bytes; posting payload: {index.Recordings.Sum(p => p.PostingBytes):N0} bytes; uncertain methods: {index.Recordings.Sum(p => p.UncertainCount)}");
+            foreach (var project in index.Recordings)
+                environment.Out.WriteLine($"  {project.Project}: {project.TestCount:N0} methods; {project.DependencyCount:N0} dependencies; {project.UncertainCount:N0} uncertain; {project.PostingBytes:N0} posting bytes");
             environment.Out.WriteLine(path);
             return 0;
         }

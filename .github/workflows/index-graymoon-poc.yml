@@ -45,7 +45,14 @@ jobs:
           "$RUNNER_TEMP/impact/gm-impact" index 2>&1 | tee "$RUNNER_TEMP/graymoon-index.log"
           code=${PIPESTATUS[0]}
           elapsed=$((SECONDS-start))
-          "$RUNNER_TEMP/impact/gm-impact" status 2>&1 | tee "$RUNNER_TEMP/graymoon-status.log"
+          /usr/bin/time -v -o "$RUNNER_TEMP/graymoon-status-resource.txt" "$RUNNER_TEMP/impact/gm-impact" status 2>&1 | tee "$RUNNER_TEMP/graymoon-status.log"
+          index_path=$(awk '/\.gmi$/ { p=$0 } END { print p }' "$RUNNER_TEMP/graymoon-index.log")
+          if [ -n "$index_path" ] && [ -f "$index_path" ]; then
+            cp "$index_path" "$RUNNER_TEMP/graymoon-index.gmi"
+          fi
+          if [ "$code" -eq 0 ] && ! grep -q '^Baseline:' "$RUNNER_TEMP/graymoon-status.log"; then
+            code=5
+          fi
           {
             echo "### GrayMoon index recording"
             echo "- GrayMoon commit: $(git rev-parse HEAD)"
@@ -56,6 +63,29 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
+      - name: Probe real JavaScript and C# selection
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/GrayMoon"
+          mkdir -p "$RUNNER_TEMP/selection"
+          probe() (
+            set -euo pipefail
+            label=$1
+            path=$2
+            git ls-files --error-unmatch "$path"
+            trap 'git restore --worktree -- "$path"' EXIT
+            printf '\n// Impact selection probe (temporary runner checkout)\n' >> "$path"
+            /usr/bin/time -v -o "$RUNNER_TEMP/selection/$label.resources.txt" \
+              "$RUNNER_TEMP/impact/gm-impact" analyze --indexed --format json --no-color \
+              > "$RUNNER_TEMP/selection/$label.json"
+            jq -e 'any(.diagnostics[]; .code == "experimental-recorded-index")' "$RUNNER_TEMP/selection/$label.json"
+            jq '{level, projects, methodSelections: [.methodSelections[] | {project, discoveredMethods, selectedMethods: (.methods | length)}], timingsMs}' \
+              "$RUNNER_TEMP/selection/$label.json" | tee "$RUNNER_TEMP/selection/$label.summary.json"
+          )
+          probe activity-layout src/GrayMoon.App/wwwroot/js/activity/activity-layout.js
+          probe worker-csharp src/GrayMoon.Worker.Tests/LinkedFilesStayUntouchedTests.cs
+          test -z "$(git status --porcelain)"
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v7
@@ -67,5 +97,8 @@ jobs:
             ${{ runner.temp }}/worker-control.log
             ${{ runner.temp }}/worker-control/*.trx
             ${{ runner.temp }}/index-evidence/**
+            ${{ runner.temp }}/graymoon-status-resource.txt
+            ${{ runner.temp }}/graymoon-index.gmi
+            ${{ runner.temp }}/selection/**
           if-no-files-found: ignore
           retention-days: 7

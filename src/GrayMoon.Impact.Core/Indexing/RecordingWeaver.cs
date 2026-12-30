@@ -8,16 +8,20 @@ internal sealed class RecordingWeaver(string root, string recorder)
 {
     internal sealed record Site(string[] Sources, string? Test, bool IsTheory = false);
     internal List<Site> Sites { get; } = [];
-    private readonly DefaultAssemblyResolver _resolver = new();
 
     internal void Weave(string path, bool isTest)
     {
-        _resolver.AddSearchDirectory(Path.GetDirectoryName(path)!);
+        // Resolve attribute bases in the copied target output, not the Impact
+        // process's load context. Dispose the resolver to release dependency DLLs.
+        using var resolver = new DefaultAssemblyResolver();
+        resolver.AddSearchDirectory(Path.GetDirectoryName(path)!);
+        var runtimeDirectory = Path.GetDirectoryName(typeof(object).Assembly.Location);
+        if (!string.IsNullOrEmpty(runtimeDirectory)) resolver.AddSearchDirectory(runtimeDirectory);
         using var runtime = ModuleDefinition.ReadModule(recorder);
         var probe = runtime.Types.Single(t => t.FullName == "GrayMoon.Impact.Recorder.Probe");
         using var module = ModuleDefinition.ReadModule(path, new ReaderParameters
         {
-            AssemblyResolver = _resolver, ReadSymbols = true, InMemory = true,
+            AssemblyResolver = resolver, ReadSymbols = true, InMemory = true,
             SymbolReaderProvider = new PortablePdbReaderProvider(),
         });
         if (module.Assembly.Name.HasPublicKey || (module.Attributes & ModuleAttributes.StrongNameSigned) != 0)
@@ -28,6 +32,7 @@ internal sealed class RecordingWeaver(string root, string recorder)
         var access = module.ImportReference(probe.Methods.Single(m => m.Name == "FileAccess"));
         var uncertain = module.ImportReference(probe.Methods.Single(m => m.Name == "Uncertain"));
         var types = Types(module.Types).ToArray();
+        var testAttributes = new XunitAttributeClassifier();
         // Implicit constructors, auto-property accessors and compiler-generated
         // helpers often have no visible sequence point of their own. Associate
         // them with all known documents of the containing type (including partial
@@ -68,11 +73,11 @@ internal sealed class RecordingWeaver(string root, string recorder)
             foreach (var method in type.Methods.Where(m => m.HasBody && m.Body.Instructions.Count > 0))
             {
                 var sources = Sources(method);
-                var test = isTest && method.CustomAttributes.Any(a =>
-                    a.AttributeType.FullName is "Xunit.FactAttribute" or "Xunit.TheoryAttribute")
+                var kind = isTest ? testAttributes.Classify(method) : XunitTestKind.None;
+                var test = kind != XunitTestKind.None
                     ? type.FullName.Replace('/', '+') + "." + method.Name : null;
                 var id = Sites.Count;
-                Sites.Add(new Site(sources, test, method.CustomAttributes.Any(a => a.AttributeType.FullName == "Xunit.TheoryAttribute")));
+                Sites.Add(new Site(sources, test, kind == XunitTestKind.Theory));
                 var il = method.Body.GetILProcessor();
                 var original = method.Body.Instructions.ToArray();
                 il.InsertBefore(original[0], il.Create(OpCodes.Ldc_I4, id));

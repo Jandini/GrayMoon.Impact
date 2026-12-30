@@ -9,7 +9,7 @@ namespace GrayMoon.Impact.Core.Tests.Indexing;
 public sealed class IndexIntegrationTests
 {
     [Fact]
-    public async Task Records_and_selects_individual_CSharp_and_JavaScript_dependencies()
+    public async Task Records_and_selects_individual_CSharp_and_JavaScript_dependencies_with_inherited_test_attributes()
     {
         using var git = new GitFixture();
         git.Write(".gitignore", "**/bin/\n**/obj/\n");
@@ -19,10 +19,15 @@ public sealed class IndexIntegrationTests
         git.Write("tests/Tests.csproj", Library(XunitOnVsTest + Reference("../app/App.csproj")));
         git.Write("tests/Tests.cs", """
             namespace Demo;
+            public class CustomFactAttribute : Xunit.FactAttribute { }
+            public sealed class DerivedFactAttribute : CustomFactAttribute { }
+            public class CustomTheoryAttribute : Xunit.TheoryAttribute { }
+            public sealed class DerivedTheoryAttribute : CustomTheoryAttribute { }
+
             public class Tests
             {
-                [Xunit.Fact] public void Dependent() => Xunit.Assert.Equal(1, Number.Get());
-                [Xunit.Theory]
+                [DerivedFact] public void Dependent() => Xunit.Assert.Equal(1, Number.Get());
+                [DerivedTheory]
                 [Xunit.InlineData("one", 1)]
                 [Xunit.InlineData("one", 2)]
                 public void Reader(string expected, int row) => Xunit.Assert.Equal(expected,

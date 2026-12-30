@@ -41,7 +41,7 @@ The indexed path is experimental, not a merge gate. Incremental recording,
 structural invalidation, robust fixture/background scopes, exact theory case IDs,
 per-project partial index use and performance measurement are follow-up work.
 
-Local index storage is user-specific JSON, not a committed repository artifact.
+Local index storage is user-specific (binary .gmi in v4), not a committed repository artifact.
 No server or daemon is required. Index creation runs repository code, just like
 a regular test run; use only trusted repositories.
 
@@ -104,3 +104,19 @@ benchmark.
 
 Design rationale: https://www.elastic.co/blog/frame-of-reference-and-roaring-bitmaps
 and https://clickhouse.com/blog/clickhouse-full-text-search-object-storage.
+
+## Derived xUnit test attributes
+
+The recording weaver walks attribute base types using Cecil metadata and caches
+classification per attribute identity. Custom attributes derived from Fact or
+Theory, including multiple inheritance levels and attributes in referenced
+assemblies, receive the appropriate method-entry probe. Unresolved unrelated
+attributes are not treated as tests; reconciliation still rejects any passing
+case without entry evidence. Resolution never executes an attribute constructor.
+The integration fixture exercises a derived Fact and a derived Theory through
+recording, compact-index persistence, and filtered test execution.
+
+The gated GrayMoon run also exports the compact snapshot, per-project index
+statistics, status resource measurements and temporary JavaScript/Worker
+selection reports when complete. Probe edits are restored in the runner clone;
+no GrayMoon repository changes are pushed.
