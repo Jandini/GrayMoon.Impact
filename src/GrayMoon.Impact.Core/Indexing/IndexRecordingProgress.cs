@@ -18,6 +18,7 @@ public enum IndexRecordingPhase
     Validating,
     WritingIndex,
     Completed,
+    ExecutingTests,
 }
 
 public sealed record IndexRecordingProgress(IndexRecordingPhase Phase)

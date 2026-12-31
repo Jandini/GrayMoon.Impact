@@ -71,4 +71,8 @@ public interface IProgressObserver
     void ProjectStarted(string path, int number, int count);
 
     void ProjectEnded(ProjectRun run);
+
+    // Optional detailed telemetry; existing consumers remain source-compatible.
+    void RecordingProgress(Indexing.IndexRecordingProgress progress) { }
+    void SynchronizationStarted() { }
 }

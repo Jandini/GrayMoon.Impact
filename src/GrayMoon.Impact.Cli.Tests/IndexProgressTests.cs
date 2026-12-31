@@ -1,6 +1,7 @@
 using GrayMoon.Impact.Cli.Output;
 using GrayMoon.Impact.Core.Indexing;
 using GrayMoon.Impact.Core.Processes;
+using Spectre.Console;
 
 namespace GrayMoon.Impact.Cli.Tests;
 
@@ -26,6 +27,30 @@ public sealed class IndexProgressTests
         Assert.Contains("Last reported active test: Demo.Tests.Slow", text);
         Assert.DoesNotContain("%", text);
         Assert.DoesNotContain("ETA", text);
+    }
+
+    [Fact]
+    public void Live_frame_retains_completed_projects_and_uses_one_session_header()
+    {
+        using var error = new StringWriter();
+        var display = new IndexProgressDisplay(EnvironmentFor(error), IndexProgressMode.Auto, true);
+        display.Observe(new(IndexRecordingPhase.Building) { Project = "src/App.Tests.csproj", ProjectNumber = 1, ProjectCount = 2 });
+        display.Observe(new(IndexRecordingPhase.RecordingTests) { Project = "src/Worker.Tests.csproj", ProjectNumber = 2, ProjectCount = 2,
+            CasesCompleted = 21, CurrentTest = "Worker.Tests.Example[1]" });
+        display.Observe(new(IndexRecordingPhase.ProjectCompleted) { Project = "src/App.Tests.csproj", ProjectNumber = 1, ProjectCount = 2,
+            RecordedProjects = 1, RecordedMethods = 120, Detail = "120 methods" });
+        var console = AnsiConsole.Create(new AnsiConsoleSettings { Out = new AnsiConsoleOutput(error),
+            Ansi = AnsiSupport.No, ColorSystem = ColorSystemSupport.NoColors, Interactive = InteractionSupport.No });
+        console.Profile.Width = 120;
+        console.Write(display.Dashboard());
+        var text = error.ToString();
+        Assert.Equal(1, text.Split("Dependency index", StringSplitOptions.None).Length - 1);
+        Assert.Contains("App.Tests", text);
+        Assert.Contains("Worker.Tests", text);
+        Assert.Contains("Complete", text);
+        Assert.Contains("21 completed", text);
+        Assert.Contains("Example[1]", text);
+        Assert.Contains("1/2 projects processed", text);
     }
 
     [Fact]

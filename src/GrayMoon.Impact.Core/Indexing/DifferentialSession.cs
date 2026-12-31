@@ -151,18 +151,19 @@ internal sealed class DifferentialSession : IDisposable
             throw new ImpactException(ImpactExitCode.Analysis, "Repository inputs changed during differential execution; previous index retained.");
     }
 
-    internal async Task<ProjectRun> RunAsync(Project project, TimeSpan? timeout, MethodSelection? filter, CancellationToken token)
+    internal async Task<ProjectRun> RunAsync(Project project, TimeSpan? timeout, MethodSelection? filter, CancellationToken token, Action<IndexRecordingProgress>? observe = null)
     {
         if (!_writable) throw new InvalidOperationException("Read-only index transaction.");
         var clock = Stopwatch.StartNew();
+        var state = new IndexRecordingProgress(IndexRecordingPhase.Building) { Project = project.Path };
+        observe?.Invoke(state);
         IndexBuilder.PreparedRecording? prepared = null;
         try
         {
             var recorder = Path.Combine(AppContext.BaseDirectory, "GrayMoon.Impact.Recorder.dll");
             prepared = await new IndexBuilder(_gate).PrepareAsync(_git.Root, _configuration, project,
                 IndexBuilder.Closure(project, _graph), recorder, token,
-                new IndexRecordingProgress(IndexRecordingPhase.Building) { Project = project.Path },
-                null, timeout ?? TimeSpan.FromHours(2)).ConfigureAwait(false);
+                state, observe, timeout ?? TimeSpan.FromHours(2)).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -216,17 +217,22 @@ internal sealed class DifferentialSession : IDisposable
             var request = DotnetCommand.Create(_git.Root, timeout ?? TimeSpan.FromHours(2), "vstest", prepared.Assembly,
                 "/Settings:" + prepared.Settings, "/TestAdapterPath:" + prepared.Staging,
                 "/ResultsDirectory:" + prepared.Staging, "/Logger:trx;LogFileName=impact-record.trx");
-            var result = await _gate.RunAsync(request with
+            var progressPath = Path.Combine(prepared.Staging, "impact-progress.txt");
+            var testState = state with { Phase = IndexRecordingPhase.RecordingTests };
+            observe?.Invoke(testState);
+            var execution = _gate.RunAsync(request with
             {
                 Environment = new Dictionary<string, string?>(request.Environment)
                 {
                     ["GRAYMOON_IMPACT_RECORDING"] = recording,
-                    ["GRAYMOON_IMPACT_RECORDING_PROGRESS"] = null,
+                    ["GRAYMOON_IMPACT_RECORDING_PROGRESS"] = observe is null ? null : progressPath,
                     ["GRAYMOON_IMPACT_BENCHMARK_METRICS"] = null,
                     ["GRAYMOON_IMPACT_CASE_ALLOCATIONS"] = null,
                 },
                 OutputLimit = 16 * 1024 * 1024,
             }, token).ConfigureAwait(false);
+            var result = await RecordingProgressReader.ObserveAsync(execution, progressPath, testState, observe).ConfigureAwait(false);
+            observe?.Invoke(state with { Phase = IndexRecordingPhase.Reconciling });
             var run = TestRunner.Evaluate(project, result, prepared.Staging, request.Timeout, clock.Elapsed);
             TestRunner.PreserveResults(project, prepared.Staging);
             if (filter is not null) run = TestRunner.VerifySelection(run, filter);

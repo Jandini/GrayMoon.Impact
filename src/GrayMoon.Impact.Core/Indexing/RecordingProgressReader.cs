@@ -6,6 +6,26 @@ namespace GrayMoon.Impact.Core.Indexing;
 /// the recording protocol. Partial or missing diagnostics never affect results.</summary>
 internal static class RecordingProgressReader
 {
+    internal static async Task<T> ObserveAsync<T>(Task<T> execution, string progressPath, IndexRecordingProgress state,
+        Action<IndexRecordingProgress>? observe)
+    {
+        if (observe is not null)
+        {
+            (int Started, int Completed, string? CurrentTest)? last = null;
+            void Update()
+            {
+                var snapshot = Read(progressPath);
+                if (snapshot is not { } counts || snapshot == last) return;
+                if (last is { } previous && (counts.Started < previous.Started || counts.Completed < previous.Completed)) return;
+                last = counts;
+                observe(state with { CasesStarted = counts.Started, CasesCompleted = counts.Completed, CurrentTest = counts.CurrentTest });
+            }
+            while (await Task.WhenAny(execution, Task.Delay(1000)).ConfigureAwait(false) != execution) Update();
+            Update();
+        }
+        return await execution.ConfigureAwait(false);
+    }
+
     internal static (int Started, int Completed, string? CurrentTest)? Read(string path)
     {
         try

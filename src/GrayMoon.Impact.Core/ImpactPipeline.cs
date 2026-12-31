@@ -117,7 +117,8 @@ public sealed class ImpactPipeline(IProcessGate gate, IProgressObserver? observe
                     SnapshotCache.Key(assembly, filter.Assemblies, cancellationToken) != filter.OutputFingerprint)
                     throw new ImpactException(ImpactExitCode.Analysis, "Build outputs changed after the method plan was prepared.");
                 var run = differential is not null && request.Mode == ImpactMode.Run
-                    ? await differential.RunAsync(projects[index], request.Timeout, filter, cancellationToken).ConfigureAwait(false)
+                    ? await differential.RunAsync(projects[index], request.Timeout, filter, cancellationToken,
+                        observer is null ? null : observer.RecordingProgress).ConfigureAwait(false)
                     : await runner.RunAsync(analysis.Root, projects[index], request.Analysis.Configuration, request.Timeout, cancellationToken, filter).ConfigureAwait(false);
                 if (differential is not null && request.Mode == ImpactMode.Run) analysis = differential.Analysis;
                 runs.Add(run);
@@ -126,7 +127,10 @@ public sealed class ImpactPipeline(IProcessGate gate, IProgressObserver? observe
             }
 
             if (differential is not null && request.Mode == ImpactMode.Run)
+            {
+                observer?.SynchronizationStarted();
                 IndexWarning(await differential.PublishAsync(runs.All(run => run.Status == ProjectRunStatus.Passed), cancellationToken).ConfigureAwait(false));
+            }
             return runs.Any(run => run.Status is not (ProjectRunStatus.Passed or ProjectRunStatus.TestsFailed)) ? Report(ImpactOutcome.BuildOrRunnerFailed, ImpactExitCode.BuildOrRunner)
                 : runs.Any(run => run.Status == ProjectRunStatus.TestsFailed) ? Report(ImpactOutcome.TestsFailed, ImpactExitCode.TestFailed)
                 : Report(ImpactOutcome.Passed, ImpactExitCode.Success);

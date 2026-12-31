@@ -1,6 +1,7 @@
 using System.Text.Json;
 using GrayMoon.Impact.Core;
 using GrayMoon.Impact.Core.Running;
+using GrayMoon.Impact.Core.Indexing;
 using Spectre.Console;
 
 namespace GrayMoon.Impact.Cli.Output;
@@ -15,9 +16,8 @@ internal sealed class CliOutput(CliEnvironment environment, OutputFormat format,
         if (format != OutputFormat.Rich || !environment.IsErrorInteractive)
             return action(new Progress(text => environment.Error.WriteLine(text)));
 
-        var console = CreateConsole(environment.Error, isInteractive: true);
-        return console.Status().StartAsync("Reading the change and the projects", context => action(new Progress(
-            text => context.Status(Markup.Escape(text)))));
+        var display = new IndexProgressDisplay(environment, IndexProgressMode.Auto, noColor, "Impact run");
+        return display.TrackAsync((_, observe) => action(new RunProgress(observe!)));
     }
 
     public void Write(ReportDocument report)
@@ -68,6 +68,31 @@ internal sealed class CliOutput(CliEnvironment environment, OutputFormat format,
         LineStyle.Bad => new Style(Color.Red),
         _ => Spectre.Console.Style.Plain,
     };
+
+    private sealed class RunProgress(Action<IndexRecordingProgress> observe) : IProgressObserver
+    {
+        private int _number, _count, _completed, _failed;
+        private string? _project;
+        public void AnalysisStarted() => observe(new(IndexRecordingPhase.Discovering));
+        public void ProjectStarted(string path, int number, int count)
+        {
+            _number = number; _count = count; _project = path;
+            RecordingProgress(new(IndexRecordingPhase.ExecutingTests) { Project = path });
+        }
+        public void RecordingProgress(IndexRecordingProgress progress) => observe(progress with
+        {
+            Project = progress.Project ?? _project, ProjectNumber = _number, ProjectCount = _count,
+            RecordedProjects = _completed, FailedProjects = _failed,
+        });
+        public void ProjectEnded(ProjectRun run)
+        {
+            if (run.Status == ProjectRunStatus.Passed) _completed++; else _failed++;
+            RecordingProgress(new(run.Status == ProjectRunStatus.Passed ? IndexRecordingPhase.ProjectCompleted : IndexRecordingPhase.ProjectFailed)
+            { Project = run.Path, Detail = run.Counts is { } counts ? $"{counts.Passed:N0} passed / {counts.Failed:N0} failed / {counts.Skipped:N0} skipped" : null });
+        }
+        public void SynchronizationStarted() => observe(new(IndexRecordingPhase.WritingIndex)
+        { ProjectCount = _count, RecordedProjects = _completed, FailedProjects = _failed });
+    }
 
     private sealed class Progress(Action<string> show) : IProgressObserver
     {

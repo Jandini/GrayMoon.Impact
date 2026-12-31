@@ -8,13 +8,15 @@ internal enum IndexProgressMode { Auto, Plain, None }
 
 /// <summary>Presentation only. Keep stdout and the existing recording messages
 /// stable for scripts. No extra discovery, no guessed test totals or ETA.</summary>
-internal sealed class IndexProgressDisplay(CliEnvironment environment, IndexProgressMode mode, bool noColor)
+internal sealed class IndexProgressDisplay(CliEnvironment environment, IndexProgressMode mode, bool noColor, string title = "Dependency index")
 {
     private readonly object _gate = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly List<string> _messages = [];
     private IndexRecordingProgress _state = new(IndexRecordingPhase.Discovering);
     private readonly Dictionary<string, (IndexRecordingProgress State, TimeSpan PhaseStart, TimeSpan? LastCompletion)> _active = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (IndexRecordingProgress State, TimeSpan Duration)> _finished = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TimeSpan> _projectStarts = new(StringComparer.Ordinal);
     private TimeSpan _phaseStart;
     private TimeSpan _lastPrinted;
     private TimeSpan? _lastCaseCompletion;
@@ -42,26 +44,34 @@ internal sealed class IndexProgressDisplay(CliEnvironment environment, IndexProg
         });
         try
         {
-            return await console.Status().StartAsync(Markup.Escape(Render(_state, TimeSpan.Zero, TimeSpan.Zero)),
+            return await console.Live(Dashboard()).AutoClear(true).StartAsync(
                 async context =>
                 {
                     var task = action(message => { lock (_gate) _messages.Add(message); },
                         state => Observe(state, plain: false));
                     while (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(1))).ConfigureAwait(false) != task)
                     {
-                        string text;
-                        lock (_gate) text = RenderCurrent();
-                        context.Status(Markup.Escape(text));
+                        Spectre.Console.Rendering.IRenderable frame;
+                        lock (_gate) frame = Dashboard();
+                        context.UpdateTarget(frame);
                     }
                     return await task.ConfigureAwait(false);
                 }).ConfigureAwait(false);
         }
         finally
         {
-            // Spectre owns the terminal only during the live status. Replay the
-            // stable per-project timings and warnings once the display closes.
+            // One final index summary; run already has its own authoritative report.
+            // Never replay the live progress as a second wall of messages.
             lock (_gate)
-                foreach (var message in _messages) environment.Error.WriteLine(TextCleaner.Clean(message));
+            {
+                if (title == "Dependency index")
+                {
+                    console.Write(Dashboard(final: true));
+                    console.WriteLine();
+                }
+                foreach (var message in _messages.Where(message => !Routine(message)))
+                    environment.Error.WriteLine(TextCleaner.Clean(message));
+            }
         }
     }
 
@@ -70,7 +80,7 @@ internal sealed class IndexProgressDisplay(CliEnvironment environment, IndexProg
         lock (_gate) environment.Error.WriteLine(TextCleaner.Clean(message));
     }
 
-    private void Observe(IndexRecordingProgress state, bool plain)
+    internal void Observe(IndexRecordingProgress state, bool plain = false)
     {
         lock (_gate)
         {
@@ -89,8 +99,12 @@ internal sealed class IndexProgressDisplay(CliEnvironment environment, IndexProg
             {
                 if (_active.TryGetValue(project, out var previous))
                     changed = state.Phase != previous.State.Phase || state.Detail != previous.State.Detail;
+                _projectStarts.TryAdd(project, _clock.Elapsed);
                 if (state.Phase is IndexRecordingPhase.ProjectCompleted or IndexRecordingPhase.ProjectFailed or IndexRecordingPhase.ProjectResumed)
+                {
                     _active.Remove(project);
+                    _finished[project] = (state, _clock.Elapsed - _projectStarts[project]);
+                }
                 else
                 {
                     var now = _clock.Elapsed;
@@ -118,25 +132,74 @@ internal sealed class IndexProgressDisplay(CliEnvironment environment, IndexProg
         _lastPrinted = _clock.Elapsed;
     }
 
+    private static bool Routine(string message) => message.StartsWith("Recording testhosts active:", StringComparison.Ordinal) ||
+        message.StartsWith("Recording ", StringComparison.Ordinal) && (message.EndsWith(".csproj", StringComparison.Ordinal) ||
+            message.StartsWith("Recording timing ", StringComparison.Ordinal) || message.StartsWith("Recording finished:", StringComparison.Ordinal)) ||
+        message.StartsWith("Checkpoint saved:", StringComparison.Ordinal) || message.StartsWith("Reusing checkpoint ", StringComparison.Ordinal);
+
+    internal Spectre.Console.Rendering.IRenderable Dashboard(bool final = false)
+    {
+        var elapsed = _clock.Elapsed;
+        var total = _state.ProjectCount;
+        var processed = _finished.Count;
+        var complete = _finished.Values.Count(p => p.State.Phase != IndexRecordingPhase.ProjectFailed);
+        var failed = processed - complete;
+        var header = new Markup($"[bold]{Markup.Escape(title)}[/]  [grey]{Duration(elapsed)}[/]");
+        var summary = total == 0 ? "Discovering projects" : $"{processed}/{total} projects processed  |  {complete} successful  |  {failed} failed";
+        if (title == "Dependency index" && _state.RecordedMethods > 0) summary += $"  |  {_state.RecordedMethods:N0} methods";
+        var phase = final && _state.Phase is not IndexRecordingPhase.Completed ? "Session ended; see result below" :
+            _state.Project is not null ? $"{_active.Count} active / prepared projects" : Phase(_state.Phase);
+        var table = new Table().Border(TableBorder.Simple).AddColumn("Project").AddColumn("Status").AddColumn("Progress").AddColumn("Project time");
+        foreach (var project in _finished.Keys.Concat(_active.Keys).Distinct(StringComparer.Ordinal)
+            .OrderBy(p => _finished.TryGetValue(p, out var done) ? done.State.ProjectNumber : _active[p].State.ProjectNumber))
+        {
+            var ended = _finished.TryGetValue(project, out var completed);
+            var item = ended ? completed.State : _active[project].State;
+            var duration = ended ? completed.Duration : elapsed - _projectStarts[project];
+            var name = TextCleaner.Clean(Path.GetFileNameWithoutExtension(project));
+            if (_finished.Keys.Concat(_active.Keys).Distinct(StringComparer.Ordinal).Count(p => Path.GetFileNameWithoutExtension(p) == Path.GetFileNameWithoutExtension(project)) > 1)
+                name = TextCleaner.Clean(project);
+            var status = item.Phase switch
+            {
+                IndexRecordingPhase.Building => "Build",
+                IndexRecordingPhase.EvaluatingOutputs => "Resolve outputs",
+                IndexRecordingPhase.CopyingOutputs => "Copy outputs",
+                IndexRecordingPhase.Weaving => "Instrument",
+                IndexRecordingPhase.Ready => "Ready",
+                IndexRecordingPhase.RecordingTests => "Record tests",
+                IndexRecordingPhase.Reconciling => "Reconcile",
+                _ => Phase(item.Phase),
+            };
+            if (ended) status = item.Phase == IndexRecordingPhase.ProjectFailed ? "Failed" : item.Phase == IndexRecordingPhase.ProjectResumed ? "Resumed" : "Complete";
+            var style = ended ? item.Phase == IndexRecordingPhase.ProjectFailed ? "red" : "green" : "cyan";
+            var counts = item.Detail ?? (item.CasesCompleted is { } count ? $"{count:N0} completed" : "—");
+            if (item.CurrentTest is { Length: > 0 } test && !ended)
+                counts += "\nLast: " + Short(test, 52);
+            if (!ended && _active[project].LastCompletion is { } last && elapsed - last >= TimeSpan.FromSeconds(15))
+                counts += "\nNo completion for " + Duration(elapsed - last);
+            table.AddRow(Markup.Escape(name), $"[{style}]{Markup.Escape(status)}[/]", Markup.Escape(TextCleaner.CleanLines(counts)), Duration(duration));
+        }
+        return new Rows(header, new Text(summary), new Text(""), table, new Text(phase, new Style(Color.Grey)));
+    }
+
+    private static string Short(string text, int limit) => text.Length <= limit ? TextCleaner.Clean(text) : "…" + TextCleaner.Clean(text[^(limit - 1)..]);
+
     private string RenderCurrent()
     {
         var elapsed = _clock.Elapsed;
         if (_active.Count > 0)
         {
             var lines = _active.Values.OrderBy(p => p.State.ProjectNumber).Select(p =>
-                Render(p.State with { RecordedProjects = _state.RecordedProjects, FailedProjects = _state.FailedProjects,
-                    RecordedMethods = _state.RecordedMethods }, elapsed, elapsed - p.PhaseStart,
-                    p.LastCompletion is { } completion ? elapsed - completion : null));
-            return string.Join("\n", lines);
+                string.Join("\n", Render(p.State, elapsed, elapsed - p.PhaseStart,
+                    p.LastCompletion is { } completion ? elapsed - completion : null).Split('\n').Skip(1)));
+            return $"{title} | elapsed {Duration(elapsed)} | {_state.RecordedProjects + _state.FailedProjects}/{_state.ProjectCount} projects processed\n" + string.Join("\n", lines);
         }
         return Render(_state, elapsed, elapsed - _phaseStart, _lastCaseCompletion is { } completed ? elapsed - completed : null);
     }
 
     private static string Duration(TimeSpan time) => $"{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}";
 
-    internal static string Render(IndexRecordingProgress state, TimeSpan elapsed, TimeSpan phaseElapsed, TimeSpan? sinceLastCompletion = null)
-    {
-        var phase = state.Phase switch
+    private static string Phase(IndexRecordingPhase phase) => phase switch
         {
             IndexRecordingPhase.Discovering => "Discovering test projects",
             IndexRecordingPhase.Building => "Building test project",
@@ -151,9 +214,14 @@ internal sealed class IndexProgressDisplay(CliEnvironment environment, IndexProg
             IndexRecordingPhase.ProjectFailed => "Project recording failed",
             IndexRecordingPhase.Validating => "Validating unchanged repository inputs",
             IndexRecordingPhase.WritingIndex => "Writing compact index",
-            IndexRecordingPhase.Completed => state.FailedProjects == 0 ? "Recording complete" : "Recording incomplete",
-            _ => state.Phase.ToString(),
+            IndexRecordingPhase.Completed => "Complete",
+            IndexRecordingPhase.ExecutingTests => "Run tests",
+            _ => phase.ToString(),
         };
+
+    internal static string Render(IndexRecordingProgress state, TimeSpan elapsed, TimeSpan phaseElapsed, TimeSpan? sinceLastCompletion = null)
+    {
+        var phase = Phase(state.Phase);
         var text = $"Index | elapsed {Duration(elapsed)}";
         if (state.ProjectCount > 0)
             text += $" | {state.RecordedProjects + state.FailedProjects}/{state.ProjectCount} projects processed" +
