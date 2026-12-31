@@ -41,6 +41,13 @@ public sealed class DifferentialRecordingTests
             await new IndexBuilder(gate).BuildAsync(git.Root, "Debug", null, default);
             var baseline = IndexStore.Read(git.Root, "Debug")!;
             Assert.NotNull(baseline.Generation);
+            var status = await IndexStatusReader.ReadAsync(gate, await git.OpenAsync(), baseline, default);
+            Assert.NotNull(status);
+            Assert.Equal(baseline.Generation.Id, status.Id);
+            Assert.True(status.EnvironmentMatches);
+            Assert.Null(status.ComparisonError);
+            Assert.Equal(0, status.PendingInputs);
+            Assert.Equal(0L, status.SkippedRows);
             Assert.Single(gate.VsTest);
             Assert.NotEmpty(Assert.Single(baseline.Recordings).StructureSignature);
             gate.VsTest.Clear();
@@ -61,6 +68,9 @@ public sealed class DifferentialRecordingTests
             Assert.Equal(baseline.Generation!.Id, IndexStore.Read(git.Root, "Debug")!.Generation!.Id);
 
             git.Write("app/A.cs", "public static class A { public static int Get() => B.Get(); }");
+            var pendingStatus = await IndexStatusReader.ReadAsync(gate, await git.OpenAsync(), baseline, default);
+            Assert.Equal(1, pendingStatus!.PendingInputs);
+            Assert.Empty(gate.VsTest);
             var first = await Execute(git.Root);
             AssertPassed(first);
             Assert.Equal("Tests.Alpha", TestIdentity.Method(Assert.Single(Assert.Single(first.Runs!).Tests)));

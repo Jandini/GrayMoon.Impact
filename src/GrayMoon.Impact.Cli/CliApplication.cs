@@ -150,23 +150,17 @@ internal sealed class CliApplication(CliEnvironment environment)
             var changes = await git.ReadChangeSetAsync(new ComparisonRequest(), token).ConfigureAwait(false);
             environment.Out.WriteLine($"Baseline: {index.Commit}; configuration: {config}");
             environment.Out.WriteLine($"Projects: {index.Recordings.Length}/{index.Projects.Length}; test methods: {index.Recordings.Sum(p => p.TestCount)}");
-            if (index.Generation is { } generation)
+            var generation = await IndexStatusReader.ReadAsync(environment.Gate, git, index, token).ConfigureAwait(false);
+            if (generation is not null)
             {
-                environment.Out.WriteLine($"Generation: {generation.Id}; tested HEAD: {generation.TestedHead}; {generation.Inputs.Length} recorded changed input(s) relative to anchor.");
-                environment.Out.WriteLine($"Skipped rows retaining conservative evidence: {index.Recordings.Sum(p => p.SkippedCounts.Sum())}.");
-                try
-                {
-                    var currentEnvironment = await IndexEnvironment.ReadAsync(environment.Gate, git, token).ConfigureAwait(false);
-                    if (!currentEnvironment.Matches(generation)) environment.Out.WriteLine("Recording environment differs; rebuild or establish a compatible baseline.");
-                    else
-                    {
-                        var snapshot = await IndexSnapshot.ReadAsync(git, index.Commit, token).ConfigureAwait(false);
-                        var delta = snapshot.Delta(generation, explicitBase: false);
-                        environment.Out.WriteLine(delta.Files.Count == 0 ? "No tracked/unignored input delta since the recorded generation." : $"Pending input delta: {delta.Files.Count} file(s); use gm-impact run --indexed.");
-                    }
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                { environment.Out.WriteLine("Cannot compare recorded generation: " + TextCleaner.Clean(ex.Message)); }
+                environment.Out.WriteLine($"Generation: {generation.Id}; tested HEAD: {generation.TestedHead}; {generation.RecordedInputs} recorded changed input(s) relative to anchor.");
+                environment.Out.WriteLine($"Skipped rows retaining conservative evidence: {generation.SkippedRows}.");
+                if (generation.ComparisonError is { } error)
+                    environment.Out.WriteLine("Cannot compare recorded generation: " + TextCleaner.Clean(error));
+                else if (!generation.EnvironmentMatches)
+                    environment.Out.WriteLine("Recording environment differs; rebuild or establish a compatible baseline.");
+                else if (generation.PendingInputs is { } pending)
+                    environment.Out.WriteLine(pending == 0 ? "No tracked/unignored input delta since the recorded generation." : $"Pending input delta: {pending} file(s); use gm-impact run --indexed.");
             }
             else environment.Out.WriteLine("Index has no differential generation; rebuild it.");
             environment.Out.WriteLine(index.Commit == changes.Comparison.Head ? "Index anchor matches HEAD." : "Index anchor differs from HEAD; indexed run compares against its recorded generation.");
