@@ -255,11 +255,11 @@ internal static class CompactIndexCodec
             var seen = new HashSet<string>(RepoPath.Comparer);
             for (var i = 0; i < inputs.Length; i++)
             {
-                var path = Text(); var kind = reader.ReadByte(); var content = Text();
-                if (path.Length == 0 || !seen.Add(path) || kind > (byte)Git.ChangeKind.Deleted ||
+                var inputPath = Text(); var kind = reader.ReadByte(); var content = Text();
+                if (inputPath.Length == 0 || !seen.Add(inputPath) || kind > (byte)Git.ChangeKind.Deleted ||
                     content.Length != 64 || !content.All(char.IsAsciiHexDigit))
                     throw new InvalidDataException("Invalid generation input.");
-                inputs[i] = new(path, (Git.ChangeKind)kind, content);
+                inputs[i] = new(inputPath, (Git.ChangeKind)kind, content);
             }
             generation = new(id, head, environment, repository, inputs);
         }
