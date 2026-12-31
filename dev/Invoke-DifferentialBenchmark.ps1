@@ -26,8 +26,15 @@ Push-Location $root
 try {
     if ((dotnet --version) -ne '10.0.401') { throw 'Wrong SDK' }
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    & $exe index --jobs 3 --progress plain --timeout 90m 2>&1 | Tee-Object -FilePath (Join-Path $evidence 'index.log')
-    $indexExit = $LASTEXITCODE
+    $env:GRAYMOON_IMPACT_DIAGNOSTICS = Join-Path $evidence 'recording-diagnostics'
+    $env:GRAYMOON_IMPACT_TRACE_PATH = 'src/GrayMoon.App/wwwroot/js/activity/activity-layout.js'
+    try {
+        & $exe index --jobs 3 --progress plain --timeout 90m 2>&1 | Tee-Object -FilePath (Join-Path $evidence 'index.log')
+        $indexExit = $LASTEXITCODE
+    } finally {
+        Remove-Item Env:GRAYMOON_IMPACT_DIAGNOSTICS -ErrorAction SilentlyContinue
+        Remove-Item Env:GRAYMOON_IMPACT_TRACE_PATH -ErrorAction SilentlyContinue
+    }
     $clock.Stop()
     $bootstrap = $clock.Elapsed.TotalSeconds
     if ($indexExit -ne 0) { throw 'Bootstrap failed' }
@@ -92,6 +99,16 @@ try {
     $jsOriginal = [IO.File]::ReadAllText($js)
     [IO.File]::WriteAllText($js,$jsOriginal + [Environment]::NewLine + '// disposable benchmark edit' + [Environment]::NewLine)
     $second = Run-Indexed 'second-dirty-edit'
+    # Same pinned repository, same leaf and JavaScript edits as V12. Method
+    # counts are comparable, unlike elapsed time on different hosted runners.
+    $v12Methods = if ($IsWindows) { 2814 } else { 2816 }
+    $selectedMethods = [int](($second.methodSelections | Measure-Object -Property methods -Sum).Sum)
+    $allFiltered = $second.methodSelections.Count -eq $second.projects.Count
+    $comparison = [ordered]@{ v12Methods=$v12Methods; candidateMethods=$selectedMethods; allProjectsFiltered=$allFiltered;
+        reductionPercent=if ($allFiltered) { [Math]::Round(100.0 * ($v12Methods - $selectedMethods) / $v12Methods, 2) } else { $null } }
+    $comparison | ConvertTo-Json | Set-Content (Join-Path $evidence 'resource-comparison.json')
+    Write-Host "RESOURCE COMPARISON $($comparison | ConvertTo-Json -Compress)"
+    if (!$allFiltered -or $selectedMethods -ge $v12Methods) { throw 'Resource optimization did not reduce the V12 method selection.' }
     # Commit the already-tested contents locally; the cursor should advance
     # without executing the tests again. Nothing is pushed to GrayMoon.
     Git-Checked @('add','-A')

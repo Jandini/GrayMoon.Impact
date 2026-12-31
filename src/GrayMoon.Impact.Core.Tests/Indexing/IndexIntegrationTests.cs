@@ -230,8 +230,8 @@ public sealed class IndexIntegrationTests
             Assert.Equal(["Demo.FixtureTests.First", "Demo.FixtureTests.Second"], Methods("app/FixtureDependency.cs"));
             Assert.Equal(["Demo.StaticTests.Independent"], Methods("app/Unrelated.cs"));
             Assert.Equal(0, project.UncertainCount);
-            Assert.Equal(["Demo.FixtureTests.First", "Demo.FixtureTests.Second"],
-                project.ResourceUncertain.Ids(project.TestCount).Select(id => project.Names[id]));
+            Assert.Equal(["Demo.FixtureTests.First", "Demo.FixtureTests.Second"], Methods("app/fixture.txt"));
+            Assert.Equal(0, project.ResourceUncertainCount);
         }
         finally { var path = IndexStore.Location(git.Root, "Debug"); if (File.Exists(path)) File.Delete(path); }
     }

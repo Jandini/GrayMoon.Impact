@@ -11,6 +11,11 @@ public static class Probe
     public static void TestHit(int id) { }
     public static void FileAccess(string? path, int reason) { }
     public static void DirectoryAccess(string? path, int reason) { }
+    public static void DirectoryFileSearch(string? path, string? pattern, int reason) { }
+    public static void DirectoryNamesSearch(string? path, string? pattern, int reason) { }
+    public static void DirectoryEntrySearch(string? path, string? pattern, int reason) { }
+    public static void FileStreamAccess(FileStream? stream, int reason) { }
+    public static void StreamReaderAccess(StreamReader? reader, int reason) { }
     public static void Uncertain(int reason) { }
     public static void ResourceUncertain(int reason) { }
     internal static void Start(Guid id, string name) { }
@@ -26,6 +31,7 @@ public static class Probe
     private static readonly Dictionary<string, HashSet<int>> Unknown = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, HashSet<int>> ResourceUnknown = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, HashSet<string>> Directories = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, HashSet<(string Path, string Suffix)>> Searches = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, HashSet<string>> Groups = new(StringComparer.Ordinal);
     private static readonly AsyncLocal<string?> Group = new();
     private static readonly AsyncLocal<string?> Context = new();
@@ -122,6 +128,83 @@ public static class Probe
 
     public static void DirectoryAccess(string? path, int reason) => RecordPath(path, reason, Directories);
 
+    // Existing-file content changes cannot alter the set of directory
+    // names. Add/delete/rename still cause structural fallback in the planner.
+    // Patterns containing path components may escape the declared root.
+    private static bool LocalPattern(string? pattern) =>
+        !string.IsNullOrEmpty(pattern) && !pattern.Contains('/') && !pattern.Contains('\\') && !pattern.Contains('\0');
+
+    public static void DirectoryNamesSearch(string? path, string? pattern, int reason)
+    {
+        if (LocalPattern(pattern)) FileAccess(path, reason);
+        else ResourceUncertain(reason);
+    }
+
+    public static void DirectoryEntrySearch(string? path, string? pattern, int reason)
+    {
+        if (LocalPattern(pattern)) DirectoryAccess(path, reason);
+        else ResourceUncertain(reason);
+    }
+
+    public static void DirectoryFileSearch(string? path, string? pattern, int reason)
+    {
+        if (!LocalPattern(pattern)) { ResourceUncertain(reason); return; }
+        // Only simple *.extension searches can be bounded portably.
+        // Ignore recursion and case to over-select, never under-select.
+        if (pattern!.Length is < 3 or > 34 || !pattern.StartsWith("*.", StringComparison.Ordinal) ||
+            !pattern[2..].All(char.IsAsciiLetterOrDigit))
+        {
+            DirectoryAccess(path, reason);
+            return;
+        }
+        if (path is null) return;
+        lock (Gate)
+        {
+            if (_ended) return;
+            var key = Scope();
+            try
+            {
+                var full = Path.GetFullPath(path);
+                if (!Searches.TryGetValue(key, out var set)) Searches[key] = set = [];
+                set.Add((full, pattern[1..].ToLowerInvariant()));
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+            {
+                AddReason(ResourceUnknown, key, reason);
+            }
+        }
+    }
+
+    // A FileStream opened using a handle may have no usable filename.
+    // Subclasses can override I/O and readers may wrap arbitrary streams.
+    // Inspect only exact framework types; do not invoke application code.
+    public static void FileStreamAccess(FileStream? stream, int reason)
+    {
+        if (stream is null) return; // original receiver will throw
+        if (stream.GetType() != typeof(FileStream)) { ResourceUncertain(reason); return; }
+        try
+        {
+            var name = stream.Name;
+            if (Path.IsPathFullyQualified(name)) FileAccess(name, reason);
+            else ResourceUncertain(reason);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or NotSupportedException or ArgumentException)
+        { ResourceUncertain(reason); }
+    }
+
+    public static void StreamReaderAccess(StreamReader? reader, int reason)
+    {
+        if (reader is null) return;
+        if (reader.GetType() != typeof(StreamReader)) { ResourceUncertain(reason); return; }
+        try
+        {
+            if (reader.BaseStream is FileStream stream) FileStreamAccess(stream, reason);
+            else ResourceUncertain(reason);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or NotSupportedException or ArgumentException)
+        { ResourceUncertain(reason); }
+    }
+
     private static void RecordPath(string? path, int reason, Dictionary<string, HashSet<string>> destination)
     {
         if (path is null) return;
@@ -217,6 +300,8 @@ public static class Probe
                 foreach (var file in files) writer.WriteLine($"F\t{Encode(name)}\t{Encode(file)}");
             foreach (var (name, paths) in Directories)
                 foreach (var directory in paths) writer.WriteLine($"D\t{Encode(name)}\t{Encode(directory)}");
+            foreach (var (name, searches) in Searches)
+                foreach (var (directory, suffix) in searches) writer.WriteLine($"P\t{Encode(name)}\t{Encode(directory)}\t{Encode(suffix)}");
             foreach (var (name, ids) in Unknown)
                 foreach (var id in ids) writer.WriteLine($"U\t{Encode(name)}\t{id}");
             foreach (var (name, ids) in ResourceUnknown)

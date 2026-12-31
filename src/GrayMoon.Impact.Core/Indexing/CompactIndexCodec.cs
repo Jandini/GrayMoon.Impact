@@ -7,7 +7,7 @@ namespace GrayMoon.Impact.Core.Indexing;
 /// <summary>Versioned, checksummed binary dictionary index. Uses only BCL APIs (no reflection or database).</summary>
 internal static class CompactIndexCodec
 {
-    private static ReadOnlySpan<byte> Magic => "GM12"u8;
+    private static ReadOnlySpan<byte> Magic => "GM13"u8;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int HeaderSize = 4 + 32;
     private const int MaxItems = 1_000_000;
@@ -169,6 +169,13 @@ internal static class CompactIndexCodec
             throw new InvalidDataException("Invalid compact index metadata.");
         var projects = Dictionary(Number(10_000), RepoPath.Comparer);
         var paths = Dictionary(Number(MaxItems), RepoPath.Comparer);
+        foreach (var key in paths)
+        {
+            var separator = key.IndexOf('\0');
+            if (separator >= 0 && (separator == 0 || key[separator - 1] != '/' ||
+                !ResourceDependency.ValidSuffix(key[(separator + 1)..])))
+                throw new InvalidDataException("Invalid filtered directory dependency.");
+        }
         var recordings = new RecordedProject[Number(projects.Length)];
         var projectIds = new HashSet<int>();
         for (var p = 0; p < recordings.Length; p++)

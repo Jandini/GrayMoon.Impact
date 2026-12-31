@@ -46,7 +46,17 @@ internal static class RecordingReader
                     if (RepoPath.FromFull(root, Decode(fields[2])) is { Length: > 0 } relative)
                     {
                         relative = relative.TrimEnd('/');
-                        files.Add(fields[0] == "D" ? relative + "/" : relative);
+                        files.Add(fields[0] == "D" ? ResourceDependency.Prefix(relative) : relative);
+                    }
+                    break;
+                case "P" when fields.Length == 4:
+                    var suffix = Decode(fields[3]);
+                    if (!ResourceDependency.ValidSuffix(suffix))
+                        throw new InvalidDataException("Invalid directory search suffix.");
+                    if (RepoPath.FromFull(root, Decode(fields[2])) is { } directory)
+                    {
+                        if (!paths.TryGetValue(test, out var searches)) paths[test] = searches = new(RepoPath.Comparer);
+                        searches.Add(ResourceDependency.Search(directory, suffix));
                     }
                     break;
                 case "U" or "R" when fields.Length == 3:

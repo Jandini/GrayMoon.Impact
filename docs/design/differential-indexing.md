@@ -186,3 +186,45 @@ generated bodies, different file stems, collision rejection, and exact
 source document path normalization. The existing four build-only gates must
 pass before the real differential benchmarks execute. V11 indexes require
 a compatible V12 bootstrap because fingerprint and scope identities change.
+
+
+## V13 resource-aware recording and console presentation
+
+V12 passed the full differential workflow on Windows and Ubuntu. The pinned
+JavaScript leaf selected 2,814 methods on Windows and 2,816 on Ubuntu,
+including 1,418/1,419 Worker methods. Most of the over-selection is historical
+resource and managed uncertainty rather than an observed script read.
+
+V13 captures explicit paths for supported File reads, writes, deletes, copies,
+moves, replacement, metadata and path-based stream constructors. Both source
+and destination operands are recorded for copies/moves, including replacement
+backup paths. Directory mutations record directory roots; temporary paths
+outside the repository no longer contribute a blanket uncertainty marker for
+these supported operations. FileStream and StreamReader instance calls inspect
+only exact framework types, retain uncertainty for handle-only filenames,
+subclasses and opaque streams, and preserve original operands/opcodes.
+
+Simple *.extension file searches record a compact directory/suffix posting.
+Lookup conservatively ignores recursion and suffix case. Other local patterns
+retain broad directory evidence; patterns with path components retain unknown
+resource evidence. Directory-name enumeration alone cannot observe an existing
+file's content edit; it retains exact directory observations. Additions,
+deletions and renames still trigger structural fallback. No JavaScript-specific
+or project-specific rule is introduced. External processes, native operations,
+unsupported handles and arbitrary dynamic inputs remain conservative. The
+existing limitations regarding external/symlinked resources still apply.
+
+V13 uses a new compact-index version and requires a fresh compatible baseline.
+Regression cases exercise actual StreamReader/FileStream reads, scratch
+filesystem operations, copy operands, a C#-only scan, suffix lookup and a
+JavaScript mutation which must fail exactly its three consumers without
+advancing the generation. Real benchmark diagnostics preserve uncertainty and
+resource provenance, compare selected methods against V12 and reject a
+non-improvement. Speedups are not established until the benchmark completes.
+
+Interactive index/run output uses a Spectre Live display with one session
+timer, a project completion bar, stable project rows, actual collector counts
+and per-project durations. It clears the live view on exit, prints one final
+index summary (or the normal run report), retains important diagnostics,
+and never invents total test counts or ETA. Noninteractive index output and
+JSON contracts remain unchanged.

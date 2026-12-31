@@ -29,7 +29,7 @@ internal sealed record IndexEnvironment(string Repository, string Identity)
         if (!File.Exists(recorder))
             throw new ImpactException(ImpactExitCode.Prerequisite, "Managed recording component is missing.");
         var repository = await git.CommonDirectoryAsync(token).ConfigureAwait(false);
-        var identity = string.Join("\n", "differential-v12", sdk.Output.Trim(), runtimes.Output.Trim(),
+        var identity = string.Join("\n", "differential-v13", sdk.Output.Trim(), runtimes.Output.Trim(),
             RecordingCheckpoint.ToolIdentity(recorder), RuntimeInformation.OSDescription,
             RuntimeInformation.OSArchitecture.ToString(), RuntimeInformation.ProcessArchitecture.ToString());
         return new(repository, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))));

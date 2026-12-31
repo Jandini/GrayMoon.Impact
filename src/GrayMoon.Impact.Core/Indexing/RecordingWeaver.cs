@@ -43,6 +43,11 @@ internal sealed class RecordingWeaver(string root, string recorder)
         var testHit = module.ImportReference(probe.Methods.Single(m => m.Name == "TestHit"));
         var access = module.ImportReference(probe.Methods.Single(m => m.Name == "FileAccess"));
         var directoryAccess = module.ImportReference(probe.Methods.Single(m => m.Name == "DirectoryAccess"));
+        var fileSearch = module.ImportReference(probe.Methods.Single(m => m.Name == "DirectoryFileSearch"));
+        var directoryNames = module.ImportReference(probe.Methods.Single(m => m.Name == "DirectoryNamesSearch"));
+        var entrySearch = module.ImportReference(probe.Methods.Single(m => m.Name == "DirectoryEntrySearch"));
+        var streamAccess = module.ImportReference(probe.Methods.Single(m => m.Name == "FileStreamAccess"));
+        var readerAccess = module.ImportReference(probe.Methods.Single(m => m.Name == "StreamReaderAccess"));
         var uncertain = module.ImportReference(probe.Methods.Single(m => m.Name == "Uncertain"));
         var resourceUnknown = module.ImportReference(probe.Methods.Single(m => m.Name == "ResourceUncertain"));
         var types = Types(module.Types).ToArray();
@@ -74,7 +79,7 @@ internal sealed class RecordingWeaver(string root, string recorder)
                 }
 
                 // Preserve branch and EH targets by replacing the original call instruction
-                // in place; only one-string static call signatures can be duplicated safely.
+                // in place; supported operands are spilled and reloaded exactly once.
                 foreach (var instruction in original)
                 {
                     if (instruction.OpCode.Code is not (Code.Call or Code.Callvirt or Code.Newobj) ||
@@ -86,11 +91,19 @@ internal sealed class RecordingWeaver(string root, string recorder)
                     var reason = Sites.Count;
                     Sites.Add(new Site(sources, null, Caller: method.FullName,
                         Operation: target.FullName, Mapping: mapping));
-                    if (kindOfCall is RecordingOperation.Kind.FilePath or RecordingOperation.Kind.DirectoryPath)
+                    var pathProbe = kindOfCall switch
                     {
-                        RecordingOperation.WeavePath(method, il, instruction, target, reason,
-                            kindOfCall == RecordingOperation.Kind.FilePath ? access : directoryAccess);
-                    }
+                        RecordingOperation.Kind.FilePath or RecordingOperation.Kind.FilePair or RecordingOperation.Kind.FileTriple => access,
+                        RecordingOperation.Kind.DirectoryPath or RecordingOperation.Kind.DirectoryPair => directoryAccess,
+                        RecordingOperation.Kind.FileSearch => fileSearch,
+                        RecordingOperation.Kind.DirectoryNamesSearch => directoryNames,
+                        RecordingOperation.Kind.EntrySearch => entrySearch,
+                        RecordingOperation.Kind.StreamInstance => streamAccess,
+                        RecordingOperation.Kind.ReaderInstance => readerAccess,
+                        _ => null,
+                    };
+                    if (pathProbe is not null)
+                        RecordingOperation.WeavePath(method, il, instruction, target, reason, pathProbe, kindOfCall);
                     else
                     {
                         var call = il.Create(instruction.OpCode, target);

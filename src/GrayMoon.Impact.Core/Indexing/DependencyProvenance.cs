@@ -53,9 +53,8 @@ internal sealed class DependencyProvenance
             foreach (var file in files)
                 if (RepoPath.Comparer.Equals(file, _path))
                     reasons.Add(new("resource", file, "exact"));
-                else if (file.EndsWith('/') && (file == "./" ||
-                    _path.Length >= file.Length && RepoPath.Comparer.Equals(_path[..file.Length], file)))
-                    reasons.Add(new("resource", file, "directory"));
+                else if (ResourceDependency.Matches(file, _path))
+                    reasons.Add(new("resource", ResourceDependency.Display(file), file.Contains('\0') ? "directory-pattern" : "directory"));
         if (scope.StartsWith('@')) _groupCache.Add(scope, reasons);
         return reasons;
     }

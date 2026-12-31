@@ -230,7 +230,7 @@ internal sealed class DifferentialSession : IDisposable
                     ["GRAYMOON_IMPACT_CASE_ALLOCATIONS"] = null,
                 },
                 OutputLimit = 16 * 1024 * 1024,
-            }, token).ConfigureAwait(false);
+            }, token);
             var result = await RecordingProgressReader.ObserveAsync(execution, progressPath, testState, observe).ConfigureAwait(false);
             observe?.Invoke(state with { Phase = IndexRecordingPhase.Reconciling });
             var run = TestRunner.Evaluate(project, result, prepared.Staging, request.Timeout, clock.Elapsed);

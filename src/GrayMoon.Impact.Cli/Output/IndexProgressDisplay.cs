@@ -172,14 +172,17 @@ internal sealed class IndexProgressDisplay(CliEnvironment environment, IndexProg
             };
             if (ended) status = item.Phase == IndexRecordingPhase.ProjectFailed ? "Failed" : item.Phase == IndexRecordingPhase.ProjectResumed ? "Resumed" : "Complete";
             var style = ended ? item.Phase == IndexRecordingPhase.ProjectFailed ? "red" : "green" : "cyan";
-            var counts = item.Detail ?? (item.CasesCompleted is { } count ? $"{count:N0} completed" : "—");
+            var counts = item.Detail ?? (item.CasesCompleted is { } count ? $"{count:N0} completed" :
+                item.Phase == IndexRecordingPhase.RecordingTests ? "Waiting for collector" : "—");
             if (item.CurrentTest is { Length: > 0 } test && !ended)
                 counts += "\nLast: " + Short(test, 52);
             if (!ended && _active[project].LastCompletion is { } last && elapsed - last >= TimeSpan.FromSeconds(15))
                 counts += "\nNo completion for " + Duration(elapsed - last);
             table.AddRow(Markup.Escape(name), $"[{style}]{Markup.Escape(status)}[/]", Markup.Escape(TextCleaner.CleanLines(counts)), Duration(duration));
         }
-        return new Rows(header, new Text(summary), new Text(""), table, new Text(phase, new Style(Color.Grey)));
+        var filled = total > 0 ? Math.Clamp(processed * 24 / total, 0, 24) : 0;
+        var bar = new Markup($"[green]{new string('=', filled)}[/][grey]{new string('-', 24 - filled)}[/]");
+        return new Rows(header, new Text(summary), bar, new Text(""), table, new Text(phase, new Style(Color.Grey)));
     }
 
     private static string Short(string text, int limit) => text.Length <= limit ? TextCleaner.Clean(text) : "…" + TextCleaner.Clean(text[^(limit - 1)..]);
