@@ -382,7 +382,7 @@ internal sealed class AssemblyImpact
 
     // Stable, symbolic operands rather than raw metadata tokens (the TestTrace approach).
     // Keep generated names and literal strings intact; ordinal shifts may over-select.
-    private static string BodyHash(MethodDefinition method)
+    internal static string BodyHash(MethodDefinition method)
     {
         if (!method.HasBody) return "";
         var body = method.Body;
@@ -422,7 +422,7 @@ internal sealed class AssemblyImpact
         string.Join("\n", attributes.Select(attribute => attribute.AttributeType.FullName + "|" +
             Convert.ToHexString(attribute.GetBlob())).Order(StringComparer.Ordinal));
 
-    private static string ShapeHash(TypeDefinition type)
+    internal static string ShapeHash(TypeDefinition type)
     {
         var text = new StringBuilder().Append(type.FullName).Append('|').Append(type.Attributes)
             .Append('|').Append(type.BaseType?.FullName).Append('|').Append(type.PackingSize).Append('|').Append(type.ClassSize)

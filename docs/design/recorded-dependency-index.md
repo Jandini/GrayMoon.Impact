@@ -368,3 +368,8 @@ profiles the slowest selected classes using summed TRX test durations
 (not elapsed wall clock). The complete suite and indexed run continue to
 use the same fresh GrayMoon main checkout; comparisons to older runs
 may involve different GrayMoon revisions and runner performance.
+
+
+## V10 implementation
+
+The synchronous differential generation, scope-preserving merge, structural guards and local sibling-worktree reuse are implemented as described in [Differential indexing](differential-indexing.md). V9 requires a one-time compatible bootstrap. The earlier target architecture and historical measurements above are retained as design history; V10 validation is a separate gate.

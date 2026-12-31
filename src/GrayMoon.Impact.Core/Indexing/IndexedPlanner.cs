@@ -7,29 +7,9 @@ using GrayMoon.Impact.Core.Selection;
 
 namespace GrayMoon.Impact.Core.Indexing;
 
-/// <summary>Fast path: Git plus the recorded inverted index. No project evaluation or weaving.</summary>
-internal sealed class IndexedPlanner(IProcessGate gate)
+/// <summary>Select from a complete recorded generation. The session owns input and environment validation.</summary>
+internal static class IndexedPlanner
 {
-    internal async Task<AnalysisResult?> TryAnalyzeAsync(AnalysisRequest request, CancellationToken token)
-    {
-        if (request.All || request.Solution is not null) return null;
-        var git = await GitAdapter.OpenAsync(gate, request.Folder, token).ConfigureAwait(false);
-        var index = IndexStore.Read(git.Root, request.Configuration ?? "Debug");
-        if (index is null || index.Recordings.Length != index.Projects.Length ||
-            !index.Recordings.Select(p => p.Project).ToHashSet(RepoPath.Comparer).SetEquals(index.Projects))
-            return null;
-        var changes = await git.ReadChangeSetAsync(request.Comparison, token).ConfigureAwait(false);
-        if (changes.Comparison.Base != index.Commit) return null;
-        var before = await git.ReadFingerprintAsync(changes, token).ConfigureAwait(false);
-        var selection = Select(index, changes);
-        if (selection is null) return null;
-        var current = await git.ReadChangeSetAsync(request.Comparison, token).ConfigureAwait(false);
-        if (current.Comparison != changes.Comparison || !current.Files.SequenceEqual(changes.Files) ||
-            await git.ReadFingerprintAsync(current, token).ConfigureAwait(false) != before)
-            throw new ImpactException(ImpactExitCode.Analysis, "Repository inputs changed during index lookup.");
-        return selection;
-    }
-
     internal static AnalysisResult? Select(DependencyIndex index, ChangeSet changes)
     {
         // Additions/deletions and unsupported input changes invalidate historical evidence.

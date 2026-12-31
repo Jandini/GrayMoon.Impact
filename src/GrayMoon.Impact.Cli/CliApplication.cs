@@ -150,7 +150,26 @@ internal sealed class CliApplication(CliEnvironment environment)
             var changes = await git.ReadChangeSetAsync(new ComparisonRequest(), token).ConfigureAwait(false);
             environment.Out.WriteLine($"Baseline: {index.Commit}; configuration: {config}");
             environment.Out.WriteLine($"Projects: {index.Recordings.Length}/{index.Projects.Length}; test methods: {index.Recordings.Sum(p => p.TestCount)}");
-            environment.Out.WriteLine(index.Commit == changes.Comparison.Head ? "Index baseline matches HEAD." : "Index baseline differs from HEAD; use --base with the recorded commit or refresh.");
+            if (index.Generation is { } generation)
+            {
+                environment.Out.WriteLine($"Generation: {generation.Id}; tested HEAD: {generation.TestedHead}; {generation.Inputs.Length} recorded changed input(s) relative to anchor.");
+                environment.Out.WriteLine($"Skipped rows retaining conservative evidence: {index.Recordings.Sum(p => p.SkippedCounts.Sum())}.");
+                try
+                {
+                    var currentEnvironment = await IndexEnvironment.ReadAsync(environment.Gate, git, token).ConfigureAwait(false);
+                    if (!currentEnvironment.Matches(generation)) environment.Out.WriteLine("Recording environment differs; rebuild or establish a compatible baseline.");
+                    else
+                    {
+                        var snapshot = await IndexSnapshot.ReadAsync(git, index.Commit, token).ConfigureAwait(false);
+                        var delta = snapshot.Delta(generation, explicitBase: false);
+                        environment.Out.WriteLine(delta.Files.Count == 0 ? "No tracked/unignored input delta since the recorded generation." : $"Pending input delta: {delta.Files.Count} file(s); use gm-impact run --indexed.");
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                { environment.Out.WriteLine("Cannot compare recorded generation: " + TextCleaner.Clean(ex.Message)); }
+            }
+            else environment.Out.WriteLine("Index has no differential generation; rebuild it.");
+            environment.Out.WriteLine(index.Commit == changes.Comparison.Head ? "Index anchor matches HEAD." : "Index anchor differs from HEAD; indexed run compares against its recorded generation.");
             var path = IndexStore.Location(git.Root, config);
             environment.Out.WriteLine($"Index size: {new FileInfo(path).Length:N0} bytes; posting payload: {index.Recordings.Sum(p => p.PostingBytes):N0} bytes; uncertain methods: {index.Recordings.Sum(p => p.UncertainCount)}");
             foreach (var project in index.Recordings)

@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using GrayMoon.Impact.Core.Selection.FineGrained;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
@@ -10,6 +13,42 @@ internal sealed class RecordingWeaver(string root, string recorder)
         string? Caller = null, string? Operation = null, string? Mapping = null);
     internal List<Site> Sites { get; } = [];
     private readonly HashSet<string> _fixtureTypes = new(StringComparer.Ordinal);
+    private readonly List<string> _structuralEvidence = [];
+    private bool _structureUnsupported;
+    internal string StructureSignature => _structureUnsupported ? "" : Convert.ToHexString(SHA256.HashData(
+        Encoding.UTF8.GetBytes(string.Join("\n", _structuralEvidence.Order(StringComparer.Ordinal)))));
+
+    private void ObserveStructure(ModuleDefinition module, TypeDefinition[] types)
+    {
+        try
+        {
+            var assembly = module.Assembly.Name.Name;
+            foreach (var type in types)
+            {
+                _structuralEvidence.Add(assembly + "!" + type.FullName + "=" + AssemblyImpact.ShapeHash(type));
+                foreach (var method in type.Methods.Where(m => m.HasBody))
+                {
+                    // Method declarations, initializer bodies and recognized dynamic
+                    // wiring are conservative invalidation boundaries. Ordinary
+                    // leaf method body changes retain the runtime selection.
+                    if (method.IsConstructor && method.IsStatic || method.Body.Instructions.Any(i =>
+                        i.Operand is MethodReference call && IsDynamicWiring(call)))
+                        _structuralEvidence.Add(assembly + "!" + method.FullName + "=" + AssemblyImpact.BodyHash(method));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ArgumentException or AssemblyResolutionException)
+        { _structureUnsupported = true; }
+    }
+
+    private static bool IsDynamicWiring(MethodReference call)
+    {
+        var type = call.DeclaringType.FullName;
+        return type.StartsWith("Microsoft.Extensions.DependencyInjection.", StringComparison.Ordinal) ||
+            type == "System.Activator" || type == "System.IServiceProvider" ||
+            type.StartsWith("System.Reflection.Emit.", StringComparison.Ordinal) ||
+            type == "System.Reflection.Assembly" && call.Name.StartsWith("Load", StringComparison.Ordinal);
+    }
 
     internal void Weave(string path, bool isTest)
     {
@@ -44,6 +83,7 @@ internal sealed class RecordingWeaver(string root, string recorder)
         var uncertain = module.ImportReference(probe.Methods.Single(m => m.Name == "Uncertain"));
         var resourceUnknown = module.ImportReference(probe.Methods.Single(m => m.Name == "ResourceUncertain"));
         var types = Types(module.Types).ToArray();
+        ObserveStructure(module, types);
         var testAttributes = new XunitAttributeClassifier();
         var groups = new RecordingGroups(types, isTest, _fixtureTypes);
         var ownership = new SourceOwnership(root, types);

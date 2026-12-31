@@ -48,6 +48,14 @@ public sealed class GitAdapter
     /// <summary>The full path of the root of the working tree.</summary>
     public string Root { get; }
 
+    internal async Task<string> CommonDirectoryAsync(CancellationToken token)
+    {
+        var result = await RunAsync(["rev-parse", "--path-format=absolute", "--git-common-dir"], token).ConfigureAwait(false);
+        if (!result.Succeeded || string.IsNullOrWhiteSpace(result.Output))
+            throw new ImpactException(ImpactExitCode.Prerequisite, "Cannot identify the common Git directory.");
+        return Path.GetFullPath(result.Output.TrimEnd('\r', '\n'));
+    }
+
     public static async Task<GitAdapter> OpenAsync(IProcessGate gate, string folder, CancellationToken cancellationToken)
     {
         if (!Directory.Exists(folder))
@@ -262,7 +270,7 @@ public sealed class GitAdapter
         (await ReadListAsync(["ls-files", "--others", "--exclude-standard", "-z"], cancellationToken).ConfigureAwait(false))
         .Where(path => !path.StartsWith(ProviderFolder, StringComparison.Ordinal));
 
-    private async Task<IReadOnlyList<string>> ReadStatusAsync(CancellationToken cancellationToken) =>
+    internal async Task<IReadOnlyList<string>> ReadStatusAsync(CancellationToken cancellationToken) =>
         (await ReadListAsync(
             ["status", "--porcelain=v1", "--no-renames", "--untracked-files=all", "--ignore-submodules=none", "-z"],
             cancellationToken).ConfigureAwait(false))

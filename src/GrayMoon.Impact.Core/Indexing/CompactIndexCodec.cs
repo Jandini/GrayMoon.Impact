@@ -7,7 +7,7 @@ namespace GrayMoon.Impact.Core.Indexing;
 /// <summary>Versioned, checksummed binary dictionary index. Uses only BCL APIs (no reflection or database).</summary>
 internal static class CompactIndexCodec
 {
-    private static ReadOnlySpan<byte> Magic => "GMI9"u8;
+    private static ReadOnlySpan<byte> Magic => "GM10"u8;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int HeaderSize = 4 + 32;
     private const int MaxItems = 1_000_000;
@@ -32,6 +32,7 @@ internal static class CompactIndexCodec
                 .ToDictionary(p => p.name, p => p.id, RepoPath.Comparer);
             foreach (var project in index.Projects) writer.Write(project);
             var paths = index.Recordings.SelectMany(p => p.Dependencies.Keys.Concat(p.Sources))
+                .Concat(index.Recordings.SelectMany(p => p.Scopes.Values.SelectMany(scope => scope.Paths)))
                 .Distinct(RepoPath.Comparer).Order(RepoPath.Comparer).ToArray();
             var pathIds = paths.Select((name, id) => (name, id))
                 .ToDictionary(p => p.name, p => p.id, RepoPath.Comparer);
@@ -47,6 +48,7 @@ internal static class CompactIndexCodec
                 {
                     writer.Write(project.Names[id]);
                     writer.Write7BitEncodedInt(project.Counts[id]);
+                    writer.Write7BitEncodedInt(project.SkippedCounts[id]);
                 }
                 WritePosting(writer, project.Uncertain);
                 WritePosting(writer, project.Theories);
@@ -58,6 +60,32 @@ internal static class CompactIndexCodec
                 {
                     writer.Write7BitEncodedInt(pathIds[name]);
                     WritePosting(writer, posting);
+                }
+                writer.Write(project.StructureSignature);
+                writer.Write7BitEncodedInt(project.Scopes.Count);
+                foreach (var (key, scope) in project.Scopes.OrderBy(p => p.Key, StringComparer.Ordinal))
+                {
+                    writer.Write(key);
+                    writer.Write(scope.ManagedUnknown);
+                    writer.Write(scope.ResourceUnknown);
+                    WritePosting(writer, scope.Consumers);
+                    writer.Write7BitEncodedInt(scope.Paths.Length);
+                    foreach (var name in scope.Paths.OrderBy(name => pathIds[name])) writer.Write7BitEncodedInt(pathIds[name]);
+                }
+            }
+            writer.Write(index.Generation is not null);
+            if (index.Generation is { } generation)
+            {
+                writer.Write(generation.Id);
+                writer.Write(generation.TestedHead);
+                writer.Write(generation.Environment);
+                writer.Write(generation.Repository);
+                writer.Write7BitEncodedInt(generation.Inputs.Length);
+                foreach (var input in generation.Inputs)
+                {
+                    writer.Write(input.Path);
+                    writer.Write((byte)input.Kind);
+                    writer.Write(input.Content);
                 }
             }
         }
@@ -145,9 +173,10 @@ internal static class CompactIndexCodec
             if (!projectIds.Add(projectId)) throw new InvalidDataException("Duplicate project recording.");
             var count = Number(MaxItems);
             if (count == 0) throw new InvalidDataException("Empty test dictionary.");
-            Charge(16L * count);
+            Charge(20L * count);
             var names = new string[count];
             var counts = new int[count];
+            var skipped = new int[count];
             for (var id = 0; id < count; id++)
             {
                 var name = Text();
@@ -156,6 +185,7 @@ internal static class CompactIndexCodec
                 names[id] = name;
                 counts[id] = Number(int.MaxValue);
                 if (counts[id] == 0) throw new InvalidDataException("Invalid test result count.");
+                skipped[id] = Number(counts[id]);
             }
             var uncertain = Posting(count);
             var theories = Posting(count);
@@ -184,10 +214,57 @@ internal static class CompactIndexCodec
                 if (posting.Count == 0) throw new InvalidDataException("Empty dependency posting.");
                 dependencies.Add(paths[id], posting);
             }
-            recordings[p] = new RecordedProject(projects[projectId], names, counts, dependencies, uncertain, theories, resourceUncertain, sources);
+            var structure = Text();
+            if (structure.Length != 0 && (structure.Length != 64 || !structure.All(char.IsAsciiHexDigit)))
+                throw new InvalidDataException("Invalid assembly structure signature.");
+            var scopes = new Dictionary<string, ScopeObservation>(StringComparer.Ordinal);
+            var scopeCount = Number(MaxItems);
+            Charge(96L * scopeCount);
+            for (var i = 0; i < scopeCount; i++)
+            {
+                var key = Text();
+                if (key != "*" && !key.StartsWith('@')) throw new InvalidDataException("Invalid recording scope.");
+                var managedUnknown = reader.ReadBoolean();
+                var resourceUnknown = reader.ReadBoolean();
+                var consumers = Posting(count);
+                if (consumers.Count == 0) throw new InvalidDataException("Empty recording scope.");
+                var scopePaths = new string[Number(paths.Length)];
+                Charge(16L * scopePaths.Length);
+                var lastPath = -1;
+                for (var j = 0; j < scopePaths.Length; j++)
+                {
+                    var id = Number(paths.Length - 1);
+                    if (id <= lastPath) throw new InvalidDataException("Unsorted scope paths.");
+                    lastPath = id;
+                    scopePaths[j] = paths[id];
+                }
+                if (!scopes.TryAdd(key, new(scopePaths, managedUnknown, resourceUnknown, consumers)))
+                    throw new InvalidDataException("Duplicate recording scope.");
+            }
+            recordings[p] = new RecordedProject(projects[projectId], names, counts, dependencies, uncertain, theories, resourceUncertain, sources, skipped, scopes, structure);
+        }
+        IndexGeneration? generation = null;
+        if (reader.ReadBoolean())
+        {
+            var id = Text(); var head = Text(); var environment = Text(); var repository = Text();
+            if (!Guid.TryParseExact(id, "N", out _) || head.Length is not (40 or 64) || !head.All(char.IsAsciiHexDigit) ||
+                environment.Length != 64 || !environment.All(char.IsAsciiHexDigit) || string.IsNullOrEmpty(repository))
+                throw new InvalidDataException("Invalid generation identity.");
+            var inputs = new IndexInput[Number(MaxItems)];
+            Charge(96L * inputs.Length);
+            var seen = new HashSet<string>(RepoPath.Comparer);
+            for (var i = 0; i < inputs.Length; i++)
+            {
+                var path = Text(); var kind = reader.ReadByte(); var content = Text();
+                if (path.Length == 0 || !seen.Add(path) || kind > (byte)Git.ChangeKind.Deleted ||
+                    content.Length != 64 || !content.All(char.IsAsciiHexDigit))
+                    throw new InvalidDataException("Invalid generation input.");
+                inputs[i] = new(path, (Git.ChangeKind)kind, content);
+            }
+            generation = new(id, head, environment, repository, inputs);
         }
         if (reader.BaseStream.ReadByte() != -1) throw new InvalidDataException("Trailing compact index content.");
-        return new(version, root, commit, configuration, projects, recordings);
+        return new DependencyIndex(version, root, commit, configuration, projects, recordings) { Generation = generation };
     }
 
     private static void WritePosting(BinaryWriter writer, PostingSet posting)

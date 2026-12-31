@@ -1,0 +1,46 @@
+name: Differential recording on GrayMoon
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: 1
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DO_NOT_TRACK: 1
+  GRAYMOON_BASELINE: 93f7e9742928f914980b9dd9e30616a6b634f10f
+
+jobs:
+  differential:
+    if: github.ref == 'refs/heads/poc'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.401'
+      - name: Pin SDK and publish development executable
+        shell: pwsh
+        run: |
+          '{"sdk":{"version":"10.0.401","rollForward":"disable"}}' | Set-Content global.json
+          dotnet publish src/GrayMoon.Impact.Cli/GrayMoon.Impact.Cli.csproj -c Release -o (Join-Path $env:RUNNER_TEMP 'impact') --self-contained false -p:PackAsTool=false -p:UseAppHost=true
+          if ($LASTEXITCODE -ne 0) { throw 'Impact publish failed' }
+      - name: Record and reuse a baseline, then execute consecutive dirty edits
+        shell: pwsh
+        run: |
+          ./dev/Invoke-DifferentialBenchmark.ps1 -ImpactDirectory (Join-Path $env:RUNNER_TEMP 'impact') -OutputDirectory (Join-Path $env:RUNNER_TEMP 'differential') -Baseline $env:GRAYMOON_BASELINE
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: differential-${{ matrix.os }}
+          path: ${{ runner.temp }}/differential/evidence/
+          if-no-files-found: ignore
+          retention-days: 7

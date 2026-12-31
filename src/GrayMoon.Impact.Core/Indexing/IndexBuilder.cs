@@ -42,11 +42,11 @@ public sealed class IndexBuilder(IProcessGate gate)
         if (!File.Exists(recorder))
             throw new ImpactException(ImpactExitCode.Prerequisite, "Managed recording component is missing: " + recorder);
         var projectPaths = projects.Select(p => p.Path).ToArray();
-        var identity = new DependencyIndex(IndexStore.Version, git.Root, before.Comparison.Head, configuration, projectPaths, []);
-        var sdk = await gate.RunAsync(DotnetCommand.Create(git.Root, TimeSpan.FromMinutes(2), "--version"), token).ConfigureAwait(false);
-        if (!sdk.Succeeded) throw new ImpactException(ImpactExitCode.Prerequisite, "Cannot identify the .NET SDK.");
+        var environment = await IndexEnvironment.ReadAsync(gate, git, token).ConfigureAwait(false);
+        var identity = new DependencyIndex(IndexStore.Version, git.Root, before.Comparison.Head, configuration, projectPaths, [])
+        { Generation = IndexGeneration.Create(before.Comparison.Head, environment, []) };
         using var checkpoint = new RecordingCheckpoint(IndexStore.Location(git.Root, configuration), identity,
-            fingerprint, sdk.Output.Trim(), RecordingCheckpoint.ToolIdentity(recorder));
+            fingerprint, environment.Identity, RecordingCheckpoint.ToolIdentity(recorder));
         // A plain index command starts a fresh recording; --resume explicitly
         // accepts saved observations from the same clean input generation.
         if (options.Resume)
@@ -218,11 +218,16 @@ public sealed class IndexBuilder(IProcessGate gate)
                 "Published index unchanged. Use gm-impact index --resume to retry.");
             throw new ImpactException(ImpactExitCode.Analysis, "No complete index was published. " + string.Join("\n", warnings));
         }
-        var index = new DependencyIndex(IndexStore.Version, git.Root, before.Comparison.Head, configuration,
-            projects.Select(p => p.Path).ToArray(), recordings.ToArray());
+        var index = identity with { Recordings = recordings.ToArray() };
         observe?.Invoke(final with { Phase = IndexRecordingPhase.WritingIndex });
         token.ThrowIfCancellationRequested();
+        if (await IndexEnvironment.ReadAsync(gate, git, token).ConfigureAwait(false) != environment)
+            throw new ImpactException(ImpactExitCode.Analysis, "Recording environment changed; previous index retained.");
+        await CheckInputsAsync().ConfigureAwait(false);
         IndexStore.Write(index);
+        try { IndexReuse.Save(index, environment); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        { progress?.Invoke("Local index published; reusable baseline cache not saved: " + ex.Message); }
         checkpoint.Clear();
         observe?.Invoke(final with { Phase = IndexRecordingPhase.Completed });
         progress?.Invoke($"Recording finished: {recordings.Count}/{projects.Length} projects, " +
@@ -386,7 +391,7 @@ public sealed class IndexBuilder(IProcessGate gate)
             using (var provenance = diagnostics ? new StreamWriter(Path.Combine(staging, "uncertainty.tsv")) : null)
             using (var trace = diagnostics && !string.IsNullOrWhiteSpace(tracePath)
                 ? new StreamWriter(Path.Combine(staging, "dependency.tsv")) : null)
-                recorded = RecordingReader.Read(project.Path, record, Path.Combine(staging, "impact-record.trx"), root, weaver.Sites, provenance, trace, tracePath);
+                recorded = RecordingReader.Read(project.Path, record, Path.Combine(staging, "impact-record.trx"), root, weaver.Sites, provenance, trace, tracePath, weaver.StructureSignature);
             // Keep a concise success report for diagnosing precision regressions.
             SaveDiagnostics(staging, project.Path, weaver.Sites,
                 $"Methods: {recorded.TestCount}; managed uncertain: {recorded.UncertainCount}; resource uncertain: {recorded.ResourceUncertainCount}", success: true);

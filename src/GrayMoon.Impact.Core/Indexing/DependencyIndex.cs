@@ -9,7 +9,8 @@ public sealed class RecordedProject
 {
     internal RecordedProject(string project, string[] names, int[] counts,
         Dictionary<string, PostingSet> dependencies, PostingSet uncertain, PostingSet theories,
-        PostingSet? resourceUncertain = null, string[]? sources = null)
+        PostingSet? resourceUncertain = null, string[]? sources = null,
+        int[]? skippedCounts = null, Dictionary<string, ScopeObservation>? scopes = null, string structureSignature = "")
     {
         Project = project;
         Names = names;
@@ -19,6 +20,9 @@ public sealed class RecordedProject
         Theories = theories;
         ResourceUncertain = resourceUncertain ?? PostingSet.Encode(names.Length, []);
         Sources = (sources ?? dependencies.Keys.ToArray()).ToHashSet(RepoPath.Comparer);
+        SkippedCounts = skippedCounts ?? new int[names.Length];
+        Scopes = scopes ?? new(StringComparer.Ordinal);
+        StructureSignature = structureSignature;
     }
 
     public string Project { get; }
@@ -34,6 +38,9 @@ public sealed class RecordedProject
     internal PostingSet Theories { get; }
     internal PostingSet ResourceUncertain { get; }
     internal HashSet<string> Sources { get; }
+    internal int[] SkippedCounts { get; }
+    internal Dictionary<string, ScopeObservation> Scopes { get; }
+    internal string StructureSignature { get; }
 
     internal IEnumerable<PostingSet> Lookup(string path)
     {
@@ -56,12 +63,17 @@ public sealed class RecordedProject
     }
 }
 
+internal sealed record ScopeObservation(string[] Paths, bool ManagedUnknown, bool ResourceUnknown, PostingSet Consumers);
+
 public sealed record DependencyIndex(int Version, string Root, string Commit, string Configuration,
-    string[] Projects, RecordedProject[] Recordings);
+    string[] Projects, RecordedProject[] Recordings)
+{
+    internal IndexGeneration? Generation { get; init; }
+}
 
 public static class IndexStore
 {
-    public const int Version = 9;
+    public const int Version = 10;
 
     public static string Location(string root, string configuration)
     {
@@ -104,7 +116,11 @@ public static class IndexStore
 
     internal static void Write(DependencyIndex index)
     {
-        var path = Location(index.Root, index.Configuration);
+        WriteAt(Location(index.Root, index.Configuration), index);
+    }
+
+    internal static void WriteAt(string path, DependencyIndex index)
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -113,7 +129,7 @@ public static class IndexStore
             // Validate the exact serialized bytes before replacing a usable index.
             var check = CompactIndexCodec.Read(temp);
             if (check.Commit != index.Commit || check.Root != index.Root || check.Configuration != index.Configuration ||
-                check.Recordings.Length != index.Recordings.Length)
+                check.Recordings.Length != index.Recordings.Length || check.Generation?.Id != index.Generation?.Id)
                 throw new InvalidDataException("Index failed read-after-write verification.");
             File.Move(temp, path, overwrite: true);
         }

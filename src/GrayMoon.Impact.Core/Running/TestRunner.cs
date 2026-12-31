@@ -66,7 +66,7 @@ public sealed partial class TestRunner(IProcessGate gate)
         };
     }
 
-    private static ProjectRun Evaluate(Project project, ProcessResult result, string folder, TimeSpan? timeout, TimeSpan duration)
+    internal static ProjectRun Evaluate(Project project, ProcessResult result, string folder, TimeSpan? timeout, TimeSpan duration)
     {
         var output = result.Output + result.Error;
         var tests = new List<TestResult>();
@@ -130,7 +130,7 @@ public sealed partial class TestRunner(IProcessGate gate)
 
     // Opt-in diagnostic artifacts, outside the checkout. Preserve actual TRX
     // rows rather than treating the requested filter as executed evidence.
-    private static void PreserveResults(Project project, string folder)
+    internal static void PreserveResults(Project project, string folder)
     {
         var destination = Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_EXECUTION_EVIDENCE");
         if (string.IsNullOrWhiteSpace(destination)) return;

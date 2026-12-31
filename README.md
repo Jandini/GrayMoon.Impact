@@ -254,3 +254,8 @@ A person starts the workflow `Release` with a version tag on `main`. No other wo
 ## License
 
 [MIT](LICENSE)
+
+
+### Continuous recorded indexing (experimental V10)
+
+Bootstrap with `gm-impact index` (or `gm-impact run --all --indexed`). Then use `gm-impact run --indexed` during development: selected tests execute once under instrumentation, and passing reconciled evidence is synchronized transactionally. Repeat unchanged inputs without executing tests again. Compatible sibling worktrees can inherit a clean baseline from the same Git common directory and commit. `gm-impact analyze --indexed` stays read-only; `gm-impact status` reports the generation and pending changes. Structural changes widen recording, failures retain previous evidence, and partial recordings retain historical links conservatively. V9 indexes require a one-time V10 rebuild. See [the design and limitations](docs/design/differential-indexing.md). Continue to run the full suite before merging.

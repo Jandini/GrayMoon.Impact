@@ -7,7 +7,7 @@ internal static class RecordingReader
 {
     internal static RecordedProject Read(string project, string path, string trx, string root,
         IReadOnlyList<RecordingWeaver.Site> sites, TextWriter? provenance = null,
-        TextWriter? dependencyTrace = null, string? tracePath = null)
+        TextWriter? dependencyTrace = null, string? tracePath = null, string structureSignature = "")
     {
         if (!File.Exists(path)) throw new InvalidDataException("Collector did not produce a complete recording.");
         using var reader = new StreamReader(path);
@@ -106,6 +106,7 @@ internal static class RecordingReader
         var unknown = new PostingBuilder(names.Length);
         var theories = new PostingBuilder(names.Length);
         var resourceUnknown = new PostingBuilder(names.Length);
+        var groupConsumers = new Dictionary<string, PostingBuilder>(StringComparer.Ordinal);
         for (var id = 0; id < names.Length; id++)
         {
             var name = names[id];
@@ -119,6 +120,11 @@ internal static class RecordingReader
                 builder.Add(id);
             }
             var owned = evidence.Reachable(scopes[name], declaredGroups[name].SelectMany(x => x));
+            foreach (var group in owned.Where(key => key.StartsWith('@') && !sharedScopes.Contains(key)))
+            {
+                if (!groupConsumers.TryGetValue(group, out var builder)) groupConsumers[group] = builder = new PostingBuilder(names.Length);
+                builder.Add(id);
+            }
             owned.ExceptWith(sharedScopes);
             trace?.Observe(name, owned, identity.Uncertain.Contains(name));
             dependencyReasons?.Observe(name, owned);
@@ -136,9 +142,22 @@ internal static class RecordingReader
         var all = PostingSet.Every(names.Length);
         foreach (var dependency in sharedPaths)
             postings.Add(dependency, all);
+        // Persist lexical scope ownership as well as the flattened postings.
+        // A later partial run must not treat the selected subset as every consumer.
+        var groups = new Dictionary<string, ScopeObservation>(StringComparer.Ordinal);
+        foreach (var group in recordedGroups.Append("*"))
+        {
+            var direct = evidence.Collect([group]);
+            var consumers = sharedScopes.Contains(group) ? all : groupConsumers.GetValueOrDefault(group)?.Finish();
+            if (consumers is null || consumers.Count == 0) consumers = all;
+            groups.Add(group, new(direct.Paths.Order(RepoPath.Comparer).ToArray(), direct.Unknown, direct.ResourceUnknown, consumers));
+        }
+        var skips = result.Tests.Where(t => t.Status == TestResultStatus.Skipped)
+            .GroupBy(t => TestIdentity.Method(t)!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         return new RecordedProject(project, names, counts, postings,
             sharedUnknown ? all : unknown.Finish(), theories.Finish(),
             sharedResourceUnknown ? all : resourceUnknown.Finish(),
-            sites.SelectMany(site => site.Sources).Distinct(RepoPath.Comparer).Order(RepoPath.Comparer).ToArray());
+            sites.SelectMany(site => site.Sources).Distinct(RepoPath.Comparer).Order(RepoPath.Comparer).ToArray(),
+            names.Select(name => skips.GetValueOrDefault(name)).ToArray(), groups, structureSignature);
     }
 }
