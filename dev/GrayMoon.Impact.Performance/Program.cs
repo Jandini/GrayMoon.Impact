@@ -9,6 +9,11 @@ using GrayMoon.Impact.Core.Projects;
 using GrayMoon.Impact.Core.Running;
 
 // Development-only experiment: never invokes IndexStore.Write or resumes checkpoints.
+if (args.Length > 0 && args[0] == "phase2")
+{
+    await Investigation.RunAsync(args[1..]);
+    return;
+}
 if (args.Length != 6)
     throw new ArgumentException("Usage: performance <clean checkout> <project path> <evidence directory> <baseline recorder DLL> <no-op recorder DLL> <candidate recorder DLL>");
 var root = Path.GetFullPath(args[0]);

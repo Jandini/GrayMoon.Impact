@@ -9,6 +9,7 @@ public sealed class ImpactCollector : InProcDataCollection
     private RecordingProgressWriter? _progress;
 #if IMPACT_BENCHMARK_METRICS
     private BenchmarkMetrics? _metrics;
+    private CaseAllocationDiagnostics? _caseAllocations;
 #endif
 
     public void Initialize(IDataCollectionSink dataCollectionSink) { }
@@ -16,6 +17,7 @@ public sealed class ImpactCollector : InProcDataCollection
     {
 #if IMPACT_BENCHMARK_METRICS
         _metrics = BenchmarkMetrics.Start();
+        _caseAllocations = CaseAllocationDiagnostics.Start();
 #endif
         var path = Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_RECORDING_PROGRESS");
         if (!string.IsNullOrEmpty(path))
@@ -31,10 +33,16 @@ public sealed class ImpactCollector : InProcDataCollection
             Probe.Start(test.Id, test.FullyQualifiedName);
         else Probe.Start(Guid.Empty, "");
         _progress?.StartCase(testCaseStartArgs.TestCase?.FullyQualifiedName ?? "");
+#if IMPACT_BENCHMARK_METRICS
+        _caseAllocations?.Begin(testCaseStartArgs.TestCase?.Id ?? Guid.Empty, testCaseStartArgs.TestCase?.FullyQualifiedName ?? "");
+#endif
     }
 
     public void TestCaseEnd(TestCaseEndArgs testCaseEndArgs)
     {
+#if IMPACT_BENCHMARK_METRICS
+        _caseAllocations?.End(testCaseEndArgs.DataCollectionContext.TestCase?.Id ?? Guid.Empty);
+#endif
         Probe.End(testCaseEndArgs.DataCollectionContext.TestCase?.Id ?? Guid.Empty);
         _progress?.EndCase();
     }
@@ -45,6 +53,7 @@ public sealed class ImpactCollector : InProcDataCollection
         var path = Environment.GetEnvironmentVariable("GRAYMOON_IMPACT_RECORDING");
         if (!string.IsNullOrEmpty(path)) Probe.Complete(path);
 #if IMPACT_BENCHMARK_METRICS
+        _caseAllocations?.Finish();
         _metrics?.Finish();
 #endif
     }

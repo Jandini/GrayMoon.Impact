@@ -32,7 +32,7 @@ internal sealed class BenchmarkMetrics(string path)
         var gen1 = GC.CollectionCount(1) - _collections[1];
         var gen2 = GC.CollectionCount(2) - _collections[2];
         File.WriteAllText(path, FormattableString.Invariant(
-            $"{{\"testhostCpuSeconds\":{cpu},\"sessionSeconds\":{elapsed},\"managedAllocatedBytes\":{allocated},\"gen0\":{gen0},\"gen1\":{gen1},\"gen2\":{gen2},\"peakWorkingSetBytes\":{process.PeakWorkingSet64}}}"));
+            $"{{\"serverGC\":{(System.Runtime.GCSettings.IsServerGC ? "true" : "false")},\"testhostCpuSeconds\":{cpu},\"sessionSeconds\":{elapsed},\"managedAllocatedBytes\":{allocated},\"gen0\":{gen0},\"gen1\":{gen1},\"gen2\":{gen2},\"peakWorkingSetBytes\":{process.PeakWorkingSet64}}}"));
     }
 }
 #endif

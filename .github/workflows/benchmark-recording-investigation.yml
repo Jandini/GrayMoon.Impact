@@ -1,0 +1,57 @@
+name: Recording bottleneck investigation
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: 1
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DO_NOT_TRACK: 1
+
+jobs:
+  investigate:
+    if: github.ref == 'refs/heads/poc'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        workload: [App, Worker]
+        investigation: [Configuration, Profile, Shards, Differential, GC]
+        exclude:
+          - workload: Worker
+            investigation: Differential
+          - workload: Worker
+            investigation: GC
+    name: ${{ matrix.os }} / ${{ matrix.workload }} / ${{ matrix.investigation }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.401'
+      - name: Pin SDK
+        shell: pwsh
+        run: |
+          '{"sdk":{"version":"10.0.401","rollForward":"disable"}}' | Set-Content global.json
+          dotnet --version
+      - name: Smoke validation
+        shell: pwsh
+        run: ./dev/Invoke-RecordingInvestigation.ps1 -Workload Smoke -Investigation ${{ matrix.investigation }} -OutputDirectory (Join-Path $env:RUNNER_TEMP 'smoke')
+      - name: Execute pinned GrayMoon workload
+        shell: pwsh
+        run: ./dev/Invoke-RecordingInvestigation.ps1 -Workload ${{ matrix.workload }} -Investigation ${{ matrix.investigation }} -OutputDirectory (Join-Path $env:RUNNER_TEMP 'investigation') -WindowsTrace:($IsWindows -and '${{ matrix.workload }}' -eq 'Worker')
+      - name: Preserve smoke and measurement evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: investigation-${{ matrix.os }}-${{ matrix.workload }}-${{ matrix.investigation }}
+          path: |
+            ${{ runner.temp }}/smoke/evidence/
+            ${{ runner.temp }}/investigation/evidence/
+          if-no-files-found: ignore
+          retention-days: 7
