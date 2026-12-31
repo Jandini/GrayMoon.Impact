@@ -30,7 +30,7 @@ internal sealed class RecordingGroups
             ModuleDefinition module => module.Assembly.Name.Name,
             _ => Path.GetFileNameWithoutExtension(type.Scope?.Name ?? type.Module.Assembly.Name.Name),
         };
-        return "@" + assembly + ":" + type.FullName;
+        return "@" + assembly + ":" + RelocatableMetadata.Symbol(type.FullName);
     }
 
     private static IEnumerable<TypeReference> FixtureReferences(TypeDefinition type) =>

@@ -154,3 +154,35 @@ Cecil regression cases cover literal values, consumers, uncertain tests,
 missing ownership, structural/behavioral fallback and codec roundtrip.
 V10 evidence requires a one-time V11 bootstrap due to the extra value hashes.
 No performance improvement is claimed until real differential execution passes.
+
+
+## V12 worktree-relative structural metadata
+
+The V11 build-only gate demonstrated exactly 345 App and 370 Worker strict
+member differences when compiling identical commits in different worktrees,
+on both Windows and Linux. The same leaf edit within a single worktree
+produced zero differences; no literal initializer changes were observed.
+342 of the App differences and all 370 Worker differences involved Roslyn
+file-local identities (generated regex/binder types and file-local classes).
+The remaining App differences involve source-path literals and a state-machine
+type referring to file-local metadata. GitVersion was not the observed cause.
+
+V12 canonicalizes only the path-derived 64-hex component of Roslyn's
+file-local symbolic identities, retains file stem/type suffix, and refuses
+ambiguous canonical type identities. Scope identities use the same canonical
+form; a collision can conservatively merge scope observations but cannot
+authorize partial selection. Full generated method bodies are included in the
+strict fingerprint, not skipped. The normalization covers symbolic member
+references, type shape and compiler state-machine type attributes. It does
+not alter IL string values that happen to resemble type names, or arbitrary
+custom attribute data. Exact existing repository source document paths in IL
+are compared relative to the checkout, for caller-file-path relocation.
+This is subject to the existing worktree path-equivalence assumption: tests
+that semantically depend on the absolute checkout name or external inputs
+require independent validation. No actual target assembly behavior is changed.
+
+Synthetic regression tests check equivalent relocated fingerprints, changed
+generated bodies, different file stems, collision rejection, and exact
+source document path normalization. The existing four build-only gates must
+pass before the real differential benchmarks execute. V11 indexes require
+a compatible V12 bootstrap because fingerprint and scope identities change.

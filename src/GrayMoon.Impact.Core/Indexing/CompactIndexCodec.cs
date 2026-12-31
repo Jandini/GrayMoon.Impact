@@ -7,7 +7,7 @@ namespace GrayMoon.Impact.Core.Indexing;
 /// <summary>Versioned, checksummed binary dictionary index. Uses only BCL APIs (no reflection or database).</summary>
 internal static class CompactIndexCodec
 {
-    private static ReadOnlySpan<byte> Magic => "GM11"u8;
+    private static ReadOnlySpan<byte> Magic => "GM12"u8;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int HeaderSize = 4 + 32;
     private const int MaxItems = 1_000_000;

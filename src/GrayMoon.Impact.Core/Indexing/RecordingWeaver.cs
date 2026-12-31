@@ -46,7 +46,7 @@ internal sealed class RecordingWeaver(string root, string recorder)
         var uncertain = module.ImportReference(probe.Methods.Single(m => m.Name == "Uncertain"));
         var resourceUnknown = module.ImportReference(probe.Methods.Single(m => m.Name == "ResourceUncertain"));
         var types = Types(module.Types).ToArray();
-        Structure.Observe(module, types);
+        Structure.Observe(module, types, root);
         var testAttributes = new XunitAttributeClassifier();
         var groups = new RecordingGroups(types, isTest, _fixtureTypes);
         var ownership = new SourceOwnership(root, types);

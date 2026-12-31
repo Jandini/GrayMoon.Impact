@@ -28,16 +28,25 @@ internal sealed class StructureFingerprint
 
     private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
-    internal void Observe(ModuleDefinition module, TypeDefinition[] types)
+    internal void Observe(ModuleDefinition module, TypeDefinition[] types, string? root = null)
     {
         var assembly = module.Assembly.Name.Name;
+        var literal = root is null ? (Func<string, string>)(value => value) : RelocatableMetadata.SourcePaths(root, types);
+        // A canonical identity must be unique; never choose one of two
+        // same-stem file-local definitions. Retain strict full fallback.
+        if (types.Select(t => RelocatableMetadata.Symbol(t.FullName)).Distinct(StringComparer.Ordinal).Count() != types.Length)
+        {
+            _errors.Add(assembly + ": ambiguous canonical file-local metadata identity.");
+            return;
+        }
         foreach (var type in types)
         {
             var current = assembly + "!" + type.FullName;
             try
             {
                 var shape = AssemblyImpact.ShapeHash(type);
-                _strict.Add("type:" + current, shape);
+                _strict.Add("type:" + RelocatableMetadata.Symbol(current),
+                    AssemblyImpact.ShapeHash(type, RelocatableMetadata.Symbol, RelocatableMetadata.AttributeBlob));
                 _original.Add("type:" + current, shape);
                 var owner = RecordingGroups.Key(type);
                 foreach (var method in type.Methods.Where(m => m.HasBody))
@@ -55,18 +64,19 @@ internal sealed class StructureFingerprint
                             target.Module is not null && RecordingGroups.Key(target) is { } group && group != owner)
                             _referenced.Add(group);
                     }
-                    if (!(method.IsConstructor && method.IsStatic) &&
-                        !method.Body.Instructions.Any(i => i.Operand is MethodReference call && IsDynamicWiring(call)))
-                        continue;
-                    var key = "body:" + assembly + "!" + method.FullName;
-                    var body = AssemblyImpact.BodyHash(method);
-                    _original.Add(key, body);
+                    var guarded = method.IsConstructor && method.IsStatic ||
+                        method.Body.Instructions.Any(i => i.Operand is MethodReference call && IsDynamicWiring(call));
+                    if (!guarded && !RelocatableMetadata.IsFileLocal(type)) continue;
+                    var rawKey = "body:" + assembly + "!" + method.FullName;
+                    if (guarded) _original.Add(rawKey, AssemblyImpact.BodyHash(method));
+                    var key = RelocatableMetadata.Symbol(rawKey);
+                    var body = AssemblyImpact.BodyHash(method, literal, RelocatableMetadata.Symbol);
                     if (IsLiteralStringInitializer(method))
                     {
                         // Preserve exact assignment order, destinations and
                         // opcodes; ONLY string operands are moved to the
                         // separately compared observable value signature.
-                        _strict.Add(key, AssemblyImpact.BodyHash(method, _ => ""));
+                        _strict.Add(key, AssemblyImpact.BodyHash(method, _ => "", RelocatableMetadata.Symbol));
                         _initializers.Add(owner, body);
                     }
                     else _strict.Add(key, body);

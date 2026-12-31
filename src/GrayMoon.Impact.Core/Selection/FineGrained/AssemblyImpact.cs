@@ -382,28 +382,30 @@ internal sealed class AssemblyImpact
 
     // Stable, symbolic operands rather than raw metadata tokens (the TestTrace approach).
     // Keep generated names and literal strings intact; ordinal shifts may over-select.
-    internal static string BodyHash(MethodDefinition method, Func<string, string>? literalTransform = null)
+    internal static string BodyHash(MethodDefinition method, Func<string, string>? literalTransform = null,
+        Func<string, string>? symbolTransform = null)
     {
         if (!method.HasBody) return "";
         var body = method.Body;
         var positions = body.Instructions.Select((instruction, index) => (instruction, index))
             .ToDictionary(pair => pair.instruction, pair => pair.index);
         int Position(Instruction? instruction) => instruction is null ? -1 : positions[instruction];
+        string Symbol(string value) => symbolTransform is null ? value : symbolTransform(value);
         string Operand(object? operand) => operand switch
         {
             null => "",
             Instruction instruction => "branch:" + Position(instruction),
             Instruction[] targets => "switch:" + string.Join(",", targets.Select(Position)),
-            MethodReference member => "method:" + Key(member),
-            FieldReference member => "field:" + member.DeclaringType.Scope?.Name + "!" + member.FullName,
-            TypeReference type => "type:" + type.Scope?.Name + "!" + type.FullName,
+            MethodReference member => "method:" + Symbol(Key(member)),
+            FieldReference member => "field:" + Symbol(member.DeclaringType.Scope?.Name + "!" + member.FullName),
+            TypeReference type => "type:" + Symbol(type.Scope?.Name + "!" + type.FullName),
             ParameterDefinition parameter => "parameter:" + parameter.Index,
             VariableDefinition variable => "local:" + variable.Index,
             string literal => "string:" + Convert.ToHexString(Encoding.UTF8.GetBytes(literalTransform is null ? literal : literalTransform(literal))),
             float number => "float:" + BitConverter.SingleToInt32Bits(number),
             double number => "double:" + BitConverter.DoubleToInt64Bits(number),
             IFormattable number => number.ToString(null, System.Globalization.CultureInfo.InvariantCulture) ?? "",
-            CallSite site => site.FullName,
+            CallSite site => Symbol(site.FullName),
             _ => throw new InvalidDataException("Unsupported IL operand: " + operand.GetType().Name),
         };
         var text = new StringBuilder().Append(body.InitLocals).Append('\n');
@@ -418,43 +420,56 @@ internal sealed class AssemblyImpact
         return Hash(text.ToString());
     }
 
-    private static string Attributes(IEnumerable<CustomAttribute> attributes) =>
-        string.Join("\n", attributes.Select(attribute => attribute.AttributeType.FullName + "|" +
-            Convert.ToHexString(attribute.GetBlob())).Order(StringComparer.Ordinal));
+    private static string Attributes(IEnumerable<CustomAttribute> attributes, Func<string, string>? symbol = null,
+        Func<byte[], byte[]>? blob = null) =>
+        string.Join("\n", attributes.Select(attribute => (symbol?.Invoke(attribute.AttributeType.FullName) ?? attribute.AttributeType.FullName) + "|" +
+            Convert.ToHexString(blob is not null && IsCompilerTypeAttribute(attribute)
+                ? blob(attribute.GetBlob()) : attribute.GetBlob())).Order(StringComparer.Ordinal));
 
-    internal static string ShapeHash(TypeDefinition type)
+    // Only normalize type identities inside known compiler attributes whose
+    // payload is a type reference, not arbitrary user attribute string values.
+    private static bool IsCompilerTypeAttribute(CustomAttribute attribute) =>
+        attribute.AttributeType.FullName is "System.Runtime.CompilerServices.AsyncStateMachineAttribute" or
+            "System.Runtime.CompilerServices.IteratorStateMachineAttribute" or
+            "System.Runtime.CompilerServices.AsyncIteratorStateMachineAttribute";
+
+    internal static string ShapeHash(TypeDefinition type, Func<string, string>? symbolTransform = null,
+        Func<byte[], byte[]>? blobTransform = null)
     {
-        var text = new StringBuilder().Append(type.FullName).Append('|').Append(type.Attributes)
-            .Append('|').Append(type.BaseType?.FullName).Append('|').Append(type.PackingSize).Append('|').Append(type.ClassSize)
-            .Append('\n').Append(Attributes(type.CustomAttributes));
+        string Symbol(string? value) => value is null ? "" : symbolTransform?.Invoke(value) ?? value;
+        string Attr(IEnumerable<CustomAttribute> values) => Attributes(values, symbolTransform, blobTransform);
+        var text = new StringBuilder().Append(Symbol(type.FullName)).Append('|').Append(type.Attributes)
+            .Append('|').Append(Symbol(type.BaseType?.FullName)).Append('|').Append(type.PackingSize).Append('|').Append(type.ClassSize)
+            .Append('\n').Append(Attr(type.CustomAttributes));
         foreach (var parameter in type.GenericParameters)
-            AppendGeneric(text, parameter);
+            AppendGeneric(text, parameter, symbolTransform, blobTransform);
         foreach (var implementation in type.Interfaces)
-            text.Append('\n').Append(implementation.InterfaceType.FullName);
+            text.Append('\n').Append(Symbol(implementation.InterfaceType.FullName));
         foreach (var field in type.Fields)
-            text.Append('\n').Append(field.FullName).Append('|').Append(field.Attributes).Append('|').Append(field.Offset)
+            text.Append('\n').Append(Symbol(field.FullName)).Append('|').Append(field.Attributes).Append('|').Append(field.Offset)
                 .Append('|').Append(field.HasConstant ? field.Constant : "").Append('|')
-                .Append(Convert.ToHexString(field.InitialValue ?? [])).Append('|').Append(Attributes(field.CustomAttributes));
+                .Append(Convert.ToHexString(field.InitialValue ?? [])).Append('|').Append(Attr(field.CustomAttributes));
         foreach (var property in type.Properties)
-            text.Append('\n').Append(property.FullName).Append('|').Append(property.Attributes).Append('|').Append(Attributes(property.CustomAttributes));
+            text.Append('\n').Append(Symbol(property.FullName)).Append('|').Append(property.Attributes).Append('|').Append(Attr(property.CustomAttributes));
         foreach (var evt in type.Events)
-            text.Append('\n').Append(evt.FullName).Append('|').Append(evt.Attributes).Append('|').Append(Attributes(evt.CustomAttributes));
+            text.Append('\n').Append(Symbol(evt.FullName)).Append('|').Append(evt.Attributes).Append('|').Append(Attr(evt.CustomAttributes));
         foreach (var method in type.Methods)
         {
-            text.Append('\n').Append(method.FullName).Append('|').Append(method.Attributes).Append('|').Append(method.ImplAttributes)
-                .Append('|').Append(Attributes(method.CustomAttributes)).Append('|').Append(Attributes(method.MethodReturnType.CustomAttributes));
+            text.Append('\n').Append(Symbol(method.FullName)).Append('|').Append(method.Attributes).Append('|').Append(method.ImplAttributes)
+                .Append('|').Append(Attr(method.CustomAttributes)).Append('|').Append(Attr(method.MethodReturnType.CustomAttributes));
             foreach (var parameter in method.Parameters)
                 text.Append('|').Append(parameter.Name).Append('|').Append(parameter.Attributes).Append('|')
-                    .Append(parameter.HasConstant ? parameter.Constant : "").Append('|').Append(Attributes(parameter.CustomAttributes));
+                    .Append(parameter.HasConstant ? parameter.Constant : "").Append('|').Append(Attr(parameter.CustomAttributes));
             foreach (var parameter in method.GenericParameters) AppendGeneric(text, parameter);
-            foreach (var implementation in method.Overrides) text.Append('|').Append(Key(implementation));
+            foreach (var implementation in method.Overrides) text.Append('|').Append(Symbol(Key(implementation)));
         }
         return Hash(text.ToString());
     }
 
-    private static void AppendGeneric(StringBuilder text, GenericParameter parameter)
+    private static void AppendGeneric(StringBuilder text, GenericParameter parameter, Func<string, string>? symbol = null,
+        Func<byte[], byte[]>? blob = null)
     {
-        text.Append('|').Append(parameter.Name).Append('|').Append(parameter.Attributes).Append('|').Append(Attributes(parameter.CustomAttributes));
-        foreach (var constraint in parameter.Constraints) text.Append('|').Append(constraint.ConstraintType.FullName);
+        text.Append('|').Append(parameter.Name).Append('|').Append(parameter.Attributes).Append('|').Append(Attributes(parameter.CustomAttributes, symbol, blob));
+        foreach (var constraint in parameter.Constraints) text.Append('|').Append(symbol?.Invoke(constraint.ConstraintType.FullName) ?? constraint.ConstraintType.FullName);
     }
 }
