@@ -10,7 +10,8 @@ public sealed class RecordedProject
     internal RecordedProject(string project, string[] names, int[] counts,
         Dictionary<string, PostingSet> dependencies, PostingSet uncertain, PostingSet theories,
         PostingSet? resourceUncertain = null, string[]? sources = null,
-        int[]? skippedCounts = null, Dictionary<string, ScopeObservation>? scopes = null, string structureSignature = "")
+        int[]? skippedCounts = null, Dictionary<string, ScopeObservation>? scopes = null, string structureSignature = "",
+        Dictionary<string, InitializerObservation>? initializers = null)
     {
         Project = project;
         Names = names;
@@ -23,6 +24,7 @@ public sealed class RecordedProject
         SkippedCounts = skippedCounts ?? new int[names.Length];
         Scopes = scopes ?? new(StringComparer.Ordinal);
         StructureSignature = structureSignature;
+        Initializers = initializers ?? new(StringComparer.Ordinal);
     }
 
     public string Project { get; }
@@ -41,6 +43,7 @@ public sealed class RecordedProject
     internal int[] SkippedCounts { get; }
     internal Dictionary<string, ScopeObservation> Scopes { get; }
     internal string StructureSignature { get; }
+    internal Dictionary<string, InitializerObservation> Initializers { get; }
 
     internal IEnumerable<PostingSet> Lookup(string path)
     {
@@ -73,7 +76,7 @@ public sealed record DependencyIndex(int Version, string Root, string Commit, st
 
 public static class IndexStore
 {
-    public const int Version = 10;
+    public const int Version = 11;
 
     public static string Location(string root, string configuration)
     {

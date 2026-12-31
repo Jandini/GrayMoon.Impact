@@ -391,7 +391,7 @@ public sealed class IndexBuilder(IProcessGate gate)
             using (var provenance = diagnostics ? new StreamWriter(Path.Combine(staging, "uncertainty.tsv")) : null)
             using (var trace = diagnostics && !string.IsNullOrWhiteSpace(tracePath)
                 ? new StreamWriter(Path.Combine(staging, "dependency.tsv")) : null)
-                recorded = RecordingReader.Read(project.Path, record, Path.Combine(staging, "impact-record.trx"), root, weaver.Sites, provenance, trace, tracePath, weaver.StructureSignature);
+                recorded = RecordingReader.Read(project.Path, record, Path.Combine(staging, "impact-record.trx"), root, weaver.Sites, provenance, trace, tracePath, weaver.StructureSignature, weaver.Structure.Initializers);
             // Keep a concise success report for diagnosing precision regressions.
             SaveDiagnostics(staging, project.Path, weaver.Sites,
                 $"Methods: {recorded.TestCount}; managed uncertain: {recorded.UncertainCount}; resource uncertain: {recorded.ResourceUncertainCount}", success: true);

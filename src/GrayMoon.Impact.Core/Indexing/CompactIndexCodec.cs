@@ -7,7 +7,7 @@ namespace GrayMoon.Impact.Core.Indexing;
 /// <summary>Versioned, checksummed binary dictionary index. Uses only BCL APIs (no reflection or database).</summary>
 internal static class CompactIndexCodec
 {
-    private static ReadOnlySpan<byte> Magic => "GM10"u8;
+    private static ReadOnlySpan<byte> Magic => "GM11"u8;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int HeaderSize = 4 + 32;
     private const int MaxItems = 1_000_000;
@@ -62,6 +62,11 @@ internal static class CompactIndexCodec
                     WritePosting(writer, posting);
                 }
                 writer.Write(project.StructureSignature);
+                writer.Write7BitEncodedInt(project.Initializers.Count);
+                foreach (var (key, initializer) in project.Initializers.OrderBy(p => p.Key, StringComparer.Ordinal))
+                {
+                    writer.Write(key); writer.Write(initializer.Hash); writer.Write(initializer.Referenced);
+                }
                 writer.Write7BitEncodedInt(project.Scopes.Count);
                 foreach (var (key, scope) in project.Scopes.OrderBy(p => p.Key, StringComparer.Ordinal))
                 {
@@ -217,6 +222,16 @@ internal static class CompactIndexCodec
             var structure = Text();
             if (structure.Length != 0 && (structure.Length != 64 || !structure.All(char.IsAsciiHexDigit)))
                 throw new InvalidDataException("Invalid assembly structure signature.");
+            var initializers = new Dictionary<string, InitializerObservation>(StringComparer.Ordinal);
+            var initializerCount = Number(MaxItems);
+            Charge(96L * initializerCount);
+            for (var i = 0; i < initializerCount; i++)
+            {
+                var key = Text(); var hash = Text(); var referenced = reader.ReadBoolean();
+                if (!key.StartsWith('@') || hash.Length != 64 || !hash.All(char.IsAsciiHexDigit) ||
+                    !initializers.TryAdd(key, new(hash, referenced)))
+                    throw new InvalidDataException("Invalid literal initializer identity.");
+            }
             var scopes = new Dictionary<string, ScopeObservation>(StringComparer.Ordinal);
             var scopeCount = Number(MaxItems);
             Charge(96L * scopeCount);
@@ -241,7 +256,7 @@ internal static class CompactIndexCodec
                 if (!scopes.TryAdd(key, new(scopePaths, managedUnknown, resourceUnknown, consumers)))
                     throw new InvalidDataException("Duplicate recording scope.");
             }
-            recordings[p] = new RecordedProject(projects[projectId], names, counts, dependencies, uncertain, theories, resourceUncertain, sources, skipped, scopes, structure);
+            recordings[p] = new RecordedProject(projects[projectId], names, counts, dependencies, uncertain, theories, resourceUncertain, sources, skipped, scopes, structure, initializers);
         }
         IndexGeneration? generation = null;
         if (reader.ReadBoolean())

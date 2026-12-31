@@ -9,6 +9,11 @@ using GrayMoon.Impact.Core.Projects;
 using GrayMoon.Impact.Core.Running;
 
 // Development-only experiment: never invokes IndexStore.Write or resumes checkpoints.
+if (args.Length > 0 && args[0] == "structure")
+{
+    await StructureInvestigation.RunAsync(args[1..]);
+    return;
+}
 if (args.Length > 0 && args[0] == "phase2")
 {
     await Investigation.RunAsync(args[1..]);

@@ -172,26 +172,37 @@ internal sealed class DifferentialSession : IDisposable
             if (ex.Message.StartsWith("Build failed:", StringComparison.Ordinal) || ex.Message.StartsWith("Build timed out", StringComparison.Ordinal))
                 return new ProjectRun(project.Path, ProjectRunStatus.BuildFailed, null, null, [], ex.Message, clock.Elapsed, "");
             await VerifyAsync(token).ConfigureAwait(false);
-            return await new TestRunner(_gate).RunAsync(_git.Root, project, _configuration, timeout, token, filter).ConfigureAwait(false);
+            if (filter is not null)
+            {
+                var filters = new Dictionary<string, MethodSelection>(Analysis.Plan.MethodSelections, RepoPath.Comparer);
+                filters.Remove(project.Path);
+                Analysis = Analysis with { Plan = Analysis.Plan with { MethodSelections = filters },
+                    Warnings = [.. Analysis.Warnings, new ImpactWarning("differential-structure-refresh", project.Path,
+                        "Recording preparation could not establish structural compatibility; executing the full ordinary project without updating evidence.")] };
+            }
+            return await new TestRunner(_gate).RunAsync(_git.Root, project, _configuration, timeout, token).ConfigureAwait(false);
         }
 
         try
         {
             var old = _baseline?.Recordings.SingleOrDefault(p => RepoPath.Comparer.Equals(p.Project, project.Path));
-            if (filter is not null && (old is null || old.StructureSignature.Length == 0 ||
-                prepared.Weaver.StructureSignature.Length == 0 || old.StructureSignature != prepared.Weaver.StructureSignature))
+            if (filter is not null)
             {
-                // The original unmodified assemblies have already been built.
-                // Widen before executing a single test; do not run a second suite.
-                var filters = new Dictionary<string, MethodSelection>(Analysis.Plan.MethodSelections, RepoPath.Comparer);
-                filters.Remove(project.Path);
-                Analysis = Analysis with
+                var widened = StructureSelection.Widen(old, prepared.Weaver.Structure, filter);
+                if (widened.Reason is { } reason)
                 {
-                    Plan = Analysis.Plan with { MethodSelections = filters },
-                    Warnings = [.. Analysis.Warnings, new ImpactWarning("differential-structure-refresh", project.Path,
-                        "Assembly metadata or recognized dynamic wiring differs (or cannot be compared); recording the full project once.")],
-                };
-                filter = null;
+                    var filters = new Dictionary<string, MethodSelection>(Analysis.Plan.MethodSelections, RepoPath.Comparer);
+                    if (widened.Filter is { } expanded) filters[project.Path] = expanded;
+                    else filters.Remove(project.Path);
+                    Analysis = Analysis with
+                    {
+                        Plan = Analysis.Plan with { MethodSelections = filters },
+                        Warnings = [.. Analysis.Warnings, new ImpactWarning(widened.Filter is null
+                            ? "differential-structure-refresh" : "differential-initializer-consumers", project.Path,
+                            reason + (widened.Filter is null ? " Recording the full project once." : ""))],
+                    };
+                }
+                filter = widened.Filter;
             }
             if (filter is not null)
             {
@@ -227,7 +238,7 @@ internal sealed class DifferentialSession : IDisposable
             try
             {
                 var recorded = RecordingReader.Read(project.Path, recording, trx, _git.Root, prepared.Weaver.Sites,
-                    structureSignature: prepared.Weaver.StructureSignature);
+                    structureSignature: prepared.Weaver.StructureSignature, initializers: prepared.Weaver.Structure.Initializers);
                 if (filter is not null && filter.Methods.Any(p => !recorded.Names.Contains(p.Key, StringComparer.Ordinal)))
                     throw new InvalidDataException("Selected method identities are missing.");
                 _updates.Add(project.Path, DifferentialMerger.Merge(old, recorded, filter is null));

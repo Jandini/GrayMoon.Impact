@@ -7,7 +7,8 @@ internal static class RecordingReader
 {
     internal static RecordedProject Read(string project, string path, string trx, string root,
         IReadOnlyList<RecordingWeaver.Site> sites, TextWriter? provenance = null,
-        TextWriter? dependencyTrace = null, string? tracePath = null, string structureSignature = "")
+        TextWriter? dependencyTrace = null, string? tracePath = null, string structureSignature = "",
+        Dictionary<string, InitializerObservation>? initializers = null)
     {
         if (!File.Exists(path)) throw new InvalidDataException("Collector did not produce a complete recording.");
         using var reader = new StreamReader(path);
@@ -158,6 +159,6 @@ internal static class RecordingReader
             sharedUnknown ? all : unknown.Finish(), theories.Finish(),
             sharedResourceUnknown ? all : resourceUnknown.Finish(),
             sites.SelectMany(site => site.Sources).Distinct(RepoPath.Comparer).Order(RepoPath.Comparer).ToArray(),
-            names.Select(name => skips.GetValueOrDefault(name)).ToArray(), groups, structureSignature);
+            names.Select(name => skips.GetValueOrDefault(name)).ToArray(), groups, structureSignature, initializers);
     }
 }

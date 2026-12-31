@@ -123,3 +123,34 @@ have passed. Do not add intra-project concurrency or background publication
 until those correctness gates are satisfied. Full-suite execution remains the
 merge safety net. The original investigation's 12.45x partial/full elapsed
 ratio is evidence of potential, not a validated V10 speedup.
+
+
+## V11 structural guard refinement
+
+The first real Ubuntu V10 run recorded all 8,266 methods in 12m 11.9s and
+inherited the clean baseline in 8.2s without running tests. Its first leaf
+edit passed 15,077 rows (52 skipped) and synchronized, but both selected
+projects widened because the combined structure signature changed or was
+unavailable. The exact triggering members were not present in the V10 logs.
+GitVersion.MsBuild produces build-context-dependent version strings and is
+one plausible source; the pinned build-only comparison must establish this.
+
+V11 separates only straight-line, unique own-string-field assignments in
+static constructors from their strict opcode/field/metadata signature. It
+still stores the full value hash and whether the type has external IL
+references within the prepared closure. Changed values select historical
+lexical scope consumers plus managed uncertainty; missing ownership for a
+referenced initializer, changed reference status, new initializer inventory,
+metadata differences or behavioral initializer changes still force the full
+project. The method filter is widened before test execution, not afterward.
+No type names or GitVersion-specific exceptions are hardcoded. The prior
+heuristic's limitations for reflection and unobserved external inputs remain.
+
+The independent build-only gate compares parent clean, sibling clean and
+sibling leaf-edited assemblies on both operating systems. It reports exact
+changed metadata/member keys and observation errors, and blocks expensive
+recording if the revised strict signature cannot be compared. Synthetic
+Cecil regression cases cover literal values, consumers, uncertain tests,
+missing ownership, structural/behavioral fallback and codec roundtrip.
+V10 evidence requires a one-time V11 bootstrap due to the extra value hashes.
+No performance improvement is claimed until real differential execution passes.

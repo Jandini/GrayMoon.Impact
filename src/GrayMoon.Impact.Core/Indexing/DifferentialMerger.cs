@@ -92,6 +92,6 @@ internal static class DifferentialMerger
         var postings = dependencies.Select(p => (p.Key, Posting: Encode(p.Value)))
             .Where(p => p.Posting.Count > 0).ToDictionary(p => p.Key, p => p.Posting, RepoPath.Comparer);
         return new RecordedProject(fresh.Project, names, counts, postings, Encode(uncertain), Encode(theories), Encode(resource),
-            previous.Sources.Union(fresh.Sources, RepoPath.Comparer).ToArray(), skipped, scopes, fresh.StructureSignature);
+            previous.Sources.Union(fresh.Sources, RepoPath.Comparer).ToArray(), skipped, scopes, fresh.StructureSignature, fresh.Initializers);
     }
 }
